@@ -15,6 +15,7 @@
   - [[#language-server-protocol][Language Server Protocol]]
     - [[#python-lsp-server][python-lsp-server]]
     - [[#microsoft-pyright-language-server][Microsoft pyright language server]]
+    - [[#ty-language-server][ty language server]]
 - [[#additional-tools][Additional tools]]
   - [[#syntax-checking][Syntax checking]]
   - [[#test-runner][Test runner]]
@@ -31,16 +32,21 @@
   - [[#importmagic][Importmagic]]
   - [[#pyvenv-pyenv-pipenv-and-poetry][Pyvenv, pyenv, pipenv and poetry]]
 - [[#management-of-python-versions-and-virtual-environments][Management of Python versions and virtual environments]]
-  - [[#manage-virtual-environments-with-pyvenv][Manage virtual environments with pyvenv]]
+  - [[#manage-virtual-environments-with-pet-mode][Manage virtual environments with pet-mode]]
+  - [[#manage-virtual-environments-with-pyvenv-legacy-inactively-maintained][Manage virtual environments with pyvenv (legacy, inactively maintained)]]
     - [[#automatic-activation-of-local-virtual-environment][Automatic activation of local virtual environment]]
   - [[#manage-multiple-python-versions-with-pyenv][Manage multiple Python versions with pyenv]]
     - [[#automatic-activation-of-local-pyenv-version][Automatic activation of local pyenv version]]
   - [[#manage-environments-and-packages-with-pipenv][Manage environments and packages with pipenv]]
   - [[#manage-environments-and-packages-with-poetry][Manage environments and packages with Poetry]]
+  - [[#manage-environments-and-packages-with-uv][Manage environments and packages with uv]]
 - [[#key-bindings][Key bindings]]
   - [[#inferior-repl-process][Inferior REPL process]]
   - [[#running-python-script-in-shell][Running Python Script in shell]]
   - [[#testing][Testing]]
+    - [[#cross-runner-bindings][Cross-runner bindings]]
+    - [[#pytest-only-bindings][Pytest-only bindings]]
+    - [[#nose-only-bindings][Nose-only bindings]]
   - [[#refactoring][Refactoring]]
   - [[#pip-package-management][Pip package management]]
   - [[#live-coding][Live coding]]
@@ -53,16 +59,17 @@ This layer adds support for the Python language.
 ** Features:
 - Support for the following backends:
   - [[https://github.com/proofit404/anaconda-mode][anaconda]] (default),
-  - [[https://github.com/emacs-lsp/lsp-mode/blob/master/clients/lsp-pylsp.el][Language Server Protocol]] (experimental - 2 implementations),
+  - [[https://github.com/emacs-lsp/lsp-mode][Language Server Protocol]] (3 implementations),
     - python-lsp-server
     - Microsoft pyright language server
+    - ty language server
 - Auto-completion
 - Code Navigation
 - Documentation Lookup using [[https://github.com/proofit404/anaconda-mode][anaconda-mode]] and [[https://github.com/tsgates/pylookup][pylookup]]
-- Test Runners using [[https://github.com/syl20bnr/nose.el][nose.el]] or [[https://github.com/ionrock/pytest-el][pytest]]
-- Virtual Environment using [[https://github.com/jorgenschaefer/pyvenv][pyvenv]] and [[https://github.com/yyuu/pyenv][pyenv]] as well as [[https://github.com/pypa/pipenv][pipenv]] and [[https://github.com/galaunay/poetry.el][poetry]]
+- Test Runners using [[https://github.com/ionrock/pytest-el][pytest]] or [[https://github.com/syl20bnr/nose.el][nose.el]]
+- Virtual Environment using [[https://github.com/jorgenschaefer/pyvenv][pyvenv]] and [[https://github.com/yyuu/pyenv][pyenv]] as well as [[https://github.com/pypa/pipenv][pipenv]], [[https://github.com/galaunay/poetry.el][poetry]], and [[https://github.com/astral-sh/uv][UV]]
 - semantic mode is enabled
-- PEP8 compliant formatting via [[https://github.com/google/yapf][YAPF]] or [[https://github.com/ambv/black][black]]
+- PEP8 compliant formatting via [[https://github.com/google/yapf][YAPF]], [[https://github.com/ambv/black][black]], or [[https://github.com/astral-sh/ruff][ruff]]
 - PEP8 checks with [[https://pypi.python.org/pypi/flake8][flake8]] or [[https://pypi.python.org/pypi/pylint/1.6.4][pylint]]
 - Suppression of unused import with [[https://github.com/myint/autoflake][autoflake]]
 - Use the ~%~ key to jump between blocks with [[https://github.com/redguardtoo/evil-matchit][evil-matchit]]
@@ -88,6 +95,9 @@ To choose a default backend set the layer variable =python-backend=:
 Alternatively the =lsp= backend will be automatically chosen if the layer =lsp=
 is used and you did not specify any value for =python-backend=.
 
+Otherwise the =eglot= backend will be selected if the layer =eglot= is used and
+you did not specify the =python-backend=.
+
 Backend can be chosen on a per project basis using directory local variables
 (files named =.dir-locals.el= at the root of a project), an example to use the
 =lsp= backend:
@@ -103,10 +113,11 @@ Backend can be chosen on a per project basis using directory local variables
 
 The available options are:
 
-| symbol    | description               |
-|-----------+---------------------------|
-| 'anaconda | Default                   |
-| 'lsp      | python-lsp-server package |
+| symbol    | description                 |
+|-----------+-----------------------------|
+| 'anaconda | Default                     |
+| 'lsp      | python-lsp-server package   |
+| 'eglot    | emacs builtin eglot package |
 
 * Backends
 ** Anaconda
@@ -140,6 +151,7 @@ The =lsp= backend can use either of the following language server implementation
 |----------+-------------------------------------|
 | 'pylsp   | [[https://pypi.org/project/python-lsp-server/][python-lsp-server package]] (default) |
 | 'pyright | [[https://github.com/emacs-lsp/lsp-pyright][Microsoft pyright language server]]   |
+| 'ty      | [[https://docs.astral.sh/ty/][ty language server]]                  |
 
 =pylsp= is default value for =python-lsp-server=, an example for use =pylsp=:
 
@@ -152,6 +164,13 @@ variable as follows:
 
 #+BEGIN_SRC elisp
   (python :variables python-backend 'lsp python-lsp-server 'pyright)
+#+END_SRC
+
+To use the ty language server, set the =python-lsp-server= layer variable as
+follows:
+
+#+BEGIN_SRC elisp
+  (python :variables python-backend 'lsp python-lsp-server 'ty)
 #+END_SRC
 
 *** python-lsp-server
@@ -188,6 +207,19 @@ installed via pip, yarn or npm as follows:
   npm install -g pyright
 #+END_SRC
 
+*** ty language server
+[[https://docs.astral.sh/ty/][Ty]] is an extremely fast Python type checker and language server written in Rust
+by Astral (the creators of Ruff and uv). See the [[https://docs.astral.sh/ty/installation/][official installation guide]] for
+all methods.
+
+#+BEGIN_SRC sh
+  # project (recommended, also [[#manage-environments-and-packages-with-uv][enable uv support]])
+  uv add --dev ty
+
+  # global
+  uv tool install ty@latest
+#+END_SRC
+
 * Additional tools
 ** Syntax checking
 Syntax checking uses =flake8= package:
@@ -197,9 +229,9 @@ Syntax checking uses =flake8= package:
 #+END_SRC
 
 ** Test runner
-Both =nose= and =pytest= are supported. By default =nose= is used.
+Both =pytest= and =nose= are supported. By default =pytest= is used.
 To choose your test runner set the layer variable =python-test-runner= to
-either =nose= or =pytest=.
+either =pytest= or =nose=.
 
 #+BEGIN_SRC emacs-lisp
   (setq-default dotspacemacs-configuration-layers
@@ -224,22 +256,26 @@ directory local variable in your project root. ~SPC f v d~ in Spacemacs. See
 The root of the project is detected with a =.git= directory or a =setup.cfg= file.
 
 ** Buffer formatting
-One of [[https://github.com/google/yapf][YAPF]] (the default), [[https://github.com/ambv/black][black]] or =lsp= may be selected as the formatter, via
-=python-formatter=, as =yapf=, =black= or =lsp= respectively.
+One of [[https://github.com/google/yapf][YAPF]], [[https://github.com/ambv/black][black]], [[https://github.com/astral-sh/ruff][ruff]] or =lsp= may be selected as the formatter, via
+=python-formatter=, as =yapf=, =black=, =ruff= or =lsp= respectively.
 
 #+BEGIN_SRC emacs-lisp
   (setq-default dotspacemacs-configuration-layers '(
     (python :variables python-formatter 'yapf)))
 #+END_SRC
 
-Alternatively the =lsp= formatter will be automatically chosen if the layer =lsp=
-is used and you did not specify any value for =python-formatter=.
+The default =python-formatter= is =yapf=, with the following exception: When
+both the =lsp= layer is used, and =python-lsp-server= is =pylsp=, the default
+formatter is =lsp=.
+
+Note that the =pyright= and =ty= language servers do not support formatting,
+but they can be used alongside with =ruff=, which does support it.
 
 The key binding ~SPC m =~ invokes the selected formatter on the current buffer
 when in non LSP python mode otherwise ~SPC m ==~ is used.
 
 Note that a specific formatter may also be invoked unconditionally via
-=yapfify-buffer=, =blacken-buffer= or =lsp-format-buffer=, provided
+=yapfify-buffer=, =blacken-buffer=, =ruff-format-buffer= or =lsp-format-buffer=, provided
 these are installed.
 
 ** Automatic buffer formatting on save
@@ -311,7 +347,26 @@ config section:
 or as a directory-local variable (for per-project settings).
 
 ** Importmagic
-Install importmagic and epc for importmagic functionality.
+Install importmagic and epc for importmagic functionality, it will start a epc
+instance on background to serve the requests.
+
+The importmagic is a heavy feature, will take time to prepare the background
+server, especially slow with =ipython= or =ipython3=, set the
+=importmagic-python-interpreter= to =python= or =python3= (if it is the
+interpreter of ipython) will have performance benefit. Fox example:
+
+#+BEGIN_SRC elisp
+  (setq-default dotspacemacs-configuration-layers
+    '((python :variables importmagic-python-interpreter "python3")))
+#+END_SRC
+
+To disable the importmagic, set the =python-enable-importmagic= in the python
+layer config section:
+
+#+BEGIN_SRC elisp
+  (setq-default dotspacemacs-configuration-layers
+    '((python :variables python-enable-importmagic nil)))
+#+END_SRC
 
 #+BEGIN_SRC sh
   pip install importmagic epc
@@ -333,7 +388,27 @@ This will allow you to use [[https://github.com/pwalsh/pipenv.el][pipenv]] bindi
 You can add to the other two lists analogously.
 
 * Management of Python versions and virtual environments
-** Manage virtual environments with pyvenv
+** Manage virtual environments with pet-mode
+To enable the [[https://github.com/wyuenho/emacs-pet][pet-mode]], set the variable ~python-virtualenv-management~ to
+~pet~, for example:
+
+#+BEGIN_SRC emacs-lisp
+  (setq-default dotspacemacs-configuration-layers '(
+    (python :variables python-virtualenv-management 'pet)))
+#+END_SRC
+
+In general virtual environments are automatically used when active using
+~pet-mode~, following additional packages are high recommended to enable full
+~pet-mode~ features:
+
+| Package   | Description                                   |
+|-----------+-----------------------------------------------|
+| ~dasel~   | an application to query data structures [[https://github.com/TomWright/dasel][dasel]] |
+| ~sqlite3~ | a lightwait and serverless database [[https://www.sqlite.org/][sqlite]]    |
+
+Independent of this you can activate and switch virtual environments manually with below tools.
+
+** Manage virtual environments with pyvenv (legacy, inactively maintained)
 A virtual environment provides isolation of your Python package versions. For a
 general overview see [[http://docs.python-guide.org/en/latest/dev/virtualenvs/][this site]]. [[http://virtualenvwrapper.readthedocs.io/en/latest/index.html][Virtualenvwrapper]] which is also explained in the
 previous link, is a program which manages your virtual environments in a central
@@ -426,6 +501,37 @@ It provides the following key bindings:
 | ~SPC m v o a~ | Activate the virtualenv associated to the current poetry project    |
 | ~SPC m v o t~ | Toggle the virtualenv associated to the current poetry project      |
 
+** Manage environments and packages with uv
+[[https://github.com/astral-sh/uv][UV]] is a fast Python package installer and resolver written in Rust. It's designed
+to be a drop-in replacement for pip and pip-tools, offering significantly faster
+package installation and dependency resolution.
+
+Spacemacs integration for UV is provided by the [[https://github.com/borgstad/uv.el][uv.el]] package.
+It provides the following key bindings:
+
+| Key binding | Description                        |
+|-------------+------------------------------------|
+| ~SPC m u v~ | Open the main UV transient menu    |
+| ~SPC m u a~ | Add regular dependencies           |
+| ~SPC m u d~ | Remove dependencies                |
+| ~SPC m u l~ | Lock project dependencies          |
+| ~SPC m u e~ | Edit pyproject.toml file           |
+| ~SPC m u b~ | Build the package                  |
+| ~SPC m u p~ | Publish the package                |
+| ~SPC m u n~ | Create a new Python project        |
+| ~SPC m u i~ | Initialize a new UV project        |
+| ~SPC m u r~ | Run commands in the UV environment |
+
+To enable UV support, add ~uv~ to your ~python-enable-tools~ list:
+
+#+BEGIN_SRC elisp
+  (setq-default dotspacemacs-configuration-layers
+                '((python :variables python-enable-tools '(uv))))
+#+END_SRC
+
+*Note:* You need to install the ~uv~ command-line tool first. See the
+[[https://github.com/astral-sh/uv][UV documentation]] for installation instructions.
+
 * Key bindings
 ** Inferior REPL process
 Start a Python or iPython inferior REPL process with ~SPC m s i~.
@@ -447,6 +553,7 @@ Send code to inferior process commands:
 | ~SPC m s F~ | send function and switch to REPL in insert mode              |
 | ~SPC m s i~ | start inferior REPL process                                  |
 | ~SPC m s l~ | send line and keep code buffer focused                       |
+| ~SPC m s L~ | send line and switch to REPL in insert mode                  |
 | ~SPC m s n~ | restart REPL process and keep code buffer focused            |
 | ~SPC m s N~ | restart REPL process and switch to REPL in insert mode       |
 | ~SPC m s r~ | send region and keep code buffer focused                     |
@@ -472,22 +579,48 @@ compilation command.
 Test commands start with ~m t~. To use the secondary test runner call the
 function with a prefix argument, for example ~SPC u SPC m t a~.
 
-| No Debug    | Description                                              |
-|-------------+----------------------------------------------------------|
-| ~SPC m t a~ | launch all tests of the project                          |
-| ~SPC m t b~ | launch all tests of the current buffer (same as module)  |
-| ~SPC m t l~ | launch last tests                                        |
-| ~SPC m t m~ | launch all tests of the current module                   |
-| ~SPC m t s~ | launch all tests of the current suite (only with =nose=) |
-| ~SPC m t t~ | launch the current test (function)                       |
+*** Cross-runner bindings
+These bindings work with whichever runner(s) you enabled via ~python-test-runner~.
 
-| Debug       | Description                                                            |
+| No Debug    | Description                                   |
+|-------------+-----------------------------------------------|
+| ~SPC m t a~ | launch all tests of the project               |
+| ~SPC m t m~ | launch all tests of the current module (file) |
+| ~SPC m t t~ | launch the current test (function)            |
+| ~SPC m t l~ | re-run the last test command                  |
+| ~SPC m t f~ | re-run the tests that last failed             |
+
+| Debug       | Description                                          |
+|-------------+------------------------------------------------------|
+| ~SPC m t A~ | launch all tests of the project in debug mode        |
+| ~SPC m t M~ | launch all tests of the current module in debug mode |
+| ~SPC m t T~ | launch the current test (function) in debug mode     |
+| ~SPC m t F~ | re-run the tests that last failed in debug mode      |
+
+#+BEGIN_QUOTE
+  The previous buffer-oriented bindings ~SPC m t b~ and ~SPC m t B~ were redundant.
+  Use ~SPC m t m~ and ~SPC m t M~ instead.
+#+END_QUOTE
+
+*** Pytest-only bindings
+These are available only when ~pytest~ is enabled in ~python-test-runner~.
+
+| Binding     | Description                              |
+|-------------+------------------------------------------|
+| ~SPC m t D~ | pytest dispatch/transient (if available) |
+
+#+BEGIN_QUOTE
+  Tip: For ad-hoc flags (e.g. ~--pdb~, ~-k expr~, ~-x~), use the universal argument:
+  ~SPC u~ before a test command to be prompted for extra CLI args.
+#+END_QUOTE
+
+*** Nose-only bindings
+These are available only when ~nose~ is enabled (either as primary or secondary).
+
+| Binding     | Description                                                            |
 |-------------+------------------------------------------------------------------------|
-| ~SPC m t A~ | launch all tests of the project in debug mode                          |
-| ~SPC m t B~ | launch all tests of the current buffer (module) in debug mode          |
-| ~SPC m t M~ | launch all tests of the current module in debug mode                   |
+| ~SPC m t s~ | launch all tests of the current suite (only with =nose=)               |
 | ~SPC m t S~ | launch all tests of the current suite in debug mode (only with =nose=) |
-| ~SPC m t T~ | launch the current test (function) in debug mode                       |
 
 ** Refactoring
 
@@ -529,7 +662,7 @@ Live coding is provided by the [[https://github.com/donkirkby/live-py-plugin][li
 | Key binding              | Description                                                                       |
 |--------------------------+-----------------------------------------------------------------------------------|
 | ~SPC m =~ or ~SPC m = =~ | reformat the buffer using default formatter specified in =python-formatter=       |
-| ~SPC m d b~              | toggle a breakpoint using =wdb=, =ipdb=, =pudb=, =pdb= or =python3.7= (and above) |
+| ~SPC m d t~              | toggle a breakpoint using =wdb=, =ipdb=, =pudb=, =pdb= or =python3.7= (and above) |
 | ~SPC m g a~              | go to assignment using =anaconda-mode-find-assignments= (~C-o~ to jump back)      |
 | ~SPC m g b~              | jump back                                                                         |
 | ~SPC m g g~              | go to definition using =anaconda-mode-find-definitions= (~C-o~ to jump back)      |

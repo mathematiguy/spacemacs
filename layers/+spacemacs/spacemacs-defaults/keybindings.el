@@ -1,6 +1,6 @@
-;;; keybindings.el --- Spacemacs Defaults Layer key-bindings File
+;;; keybindings.el --- Spacemacs Defaults Layer key-bindings File  -*- lexical-binding: nil; -*-
 ;;
-;; Copyright (c) 2012-2024 Sylvain Benner & Contributors
+;; Copyright (c) 2012-2025 Sylvain Benner & Contributors
 ;;
 ;; Author: Sylvain Benner <sylvain.benner@gmail.com>
 ;; URL: https://github.com/syl20bnr/spacemacs
@@ -75,7 +75,6 @@
         "sp"  "search project"
         "sP"  "search project w/input"
         "sr"  "ripgrep"
-        "st"  "pt"
         "sw"  "web"
         "t"   "toggles"
         "tC"  "colors"
@@ -98,7 +97,6 @@
         "xg"  "google-translate"
         "xj"  "justification"
         "xl"  "lines"
-        "xR"  "Randomize"
         "xt"  "transpose"
         "xw"  "words"
         "z"   "zoom"))
@@ -106,11 +104,9 @@
 
 ;; instantly display current keystrokes in mini buffer
 (setq echo-keystrokes 0.02)
-;; auto-indent on RET
-(define-key global-map (kbd "RET") 'newline-and-indent)
 
 ;; improve delete-other-windows
-(define-key global-map (kbd "C-x 1") 'spacemacs/toggle-maximize-buffer)
+(define-key global-map (kbd "C-x 1") 'spacemacs/toggle-maximize-window)
 ;; adds two spacing modes while preserving just-one-space behaviour
 (define-key global-map (kbd "M-SPC") 'cycle-spacing)
 
@@ -244,7 +240,7 @@
    ("9" buffer-to-window-9 "Move buffer to window 9")
    ("C-d" spacemacs/kill-other-buffers "Kill other buffers...")
    ("C-S-d" spacemacs/kill-matching-buffers-rudely "Kill buffers...")
-   ("d" spacemacs/kill-this-buffer "Kill buffer")
+   ("d" kill-current-buffer "Kill buffer")
    ("e" spacemacs/safe-erase-buffer "Erase...")
    ("h" spacemacs/home "Spacemacs home buffer")
    ("H" spacemacs/switch-to-help-buffer "Help buffer")
@@ -469,7 +465,10 @@
 (with-eval-after-load 'compile
   (evil-define-key 'motion compilation-mode-map (kbd "gf") 'find-file-at-point)
   (define-key compilation-mode-map "r" 'recompile)
-  (define-key compilation-mode-map "g" nil))
+  (define-key compilation-mode-map "g" nil)
+  (evil-define-key 'motion compilation-minor-mode-map (kbd "gf") 'find-file-at-point)
+  (define-key compilation-minor-mode-map "r" 'recompile)
+  (define-key compilation-minor-mode-map "g" nil))
 ;; narrow & widen -------------------------------------------------------------
 (spacemacs/set-leader-keys
   "nr" 'narrow-to-region
@@ -605,7 +604,7 @@ respond to this toggle."
   :evil-leader "Tg")
 ;; quit -----------------------------------------------------------------------
 (spacemacs/set-leader-keys
-  "qs" 'spacemacs/save-buffers-kill-emacs
+  "qs" 'spacemacs/prompt-kill-emacs
   "qq" 'spacemacs/prompt-kill-emacs
   "qQ" 'spacemacs/kill-emacs
   "qf" 'spacemacs/frame-killer)
@@ -649,27 +648,27 @@ respond to this toggle."
   "w3"  'spacemacs/window-split-triple-columns
   "w4"  'spacemacs/window-split-grid
   "wb"  'spacemacs/switch-to-minibuffer-window
-  "wd"  'spacemacs/delete-window
+  "wd"  'delete-window
   "wt"  'spacemacs/toggle-current-window-dedication
   "wf"  'follow-mode
   "wF"  'make-frame
   "wH"  'evil-window-move-far-left
-  "w <S-left>"  'evil-window-move-far-left
+  "w S-<left>"  'evil-window-move-far-left
   "wh"  'evil-window-left
   "w <left>"  'evil-window-left
   "wJ"  'evil-window-move-very-bottom
-  "w <S-down>"  'evil-window-move-very-bottom
+  "w S-<down>"  'evil-window-move-very-bottom
   "wj"  'evil-window-down
   "w <down>"  'evil-window-down
   "wK"  'evil-window-move-very-top
-  "w <S-up>"  'evil-window-move-very-top
+  "w S-<up>"  'evil-window-move-very-top
   "wk"  'evil-window-up
   "w <up>"  'evil-window-up
   "wL"  'evil-window-move-far-right
-  "w <S-right>"  'evil-window-move-far-right
+  "w S-<right>"  'evil-window-move-far-right
   "wl"  'evil-window-right
   "w <right>"  'evil-window-right
-  "wm"  'spacemacs/toggle-maximize-buffer
+  "wm"  'spacemacs/toggle-maximize-window
   ;; "wcc"  'spacemacs/toggle-centered-buffer
   ;; "wcC"  'spacemacs/toggle-distraction-free
   ;; "wc."  'spacemacs/centered-buffer-transient-state
@@ -679,8 +678,7 @@ respond to this toggle."
   "ws"  'split-window-below
   "wS"  'split-window-below-and-focus
   "w-"  'split-window-below
-  "wU"  'winner-redo
-  "wu"  'winner-undo
+  "wu"  'spacemacs/winner-transient-state/winner-undo
   "wv"  'split-window-right
   "wV"  'split-window-right-and-focus
   "ww"  'other-window
@@ -691,7 +689,6 @@ respond to this toggle."
   "w_"  'spacemacs/maximize-horizontally
   "w|"  'spacemacs/maximize-vertically)
 ;; text -----------------------------------------------------------------------
-(defalias 'count-region 'count-words-region)
 
 (spacemacs/set-leader-keys
   "xa%" 'spacemacs/align-repeat-percent
@@ -713,7 +710,7 @@ respond to this toggle."
   "xam" 'spacemacs/align-repeat-math-oper
   "xar" 'spacemacs/align-repeat
   "xa|" 'spacemacs/align-repeat-bar
-  "xc"  'count-region
+  "xc"  'count-words-region
   "xd SPC" 'cycle-spacing
   "xdl" 'delete-blank-lines
   "xdw" 'delete-trailing-whitespace
@@ -748,9 +745,8 @@ respond to this toggle."
 (define-key indent-rigidly-map "L" 'indent-rigidly-right-to-tab-stop)
 
 ;; shell ----------------------------------------------------------------------
-(with-eval-after-load 'shell
-  (evil-define-key 'insert comint-mode-map [up] 'comint-previous-input)
-  (evil-define-key 'insert comint-mode-map [down] 'comint-next-input))
+(evil-define-key 'insert comint-mode-map [up] 'comint-previous-input)
+(evil-define-key 'insert comint-mode-map [down] 'comint-next-input)
 
 ;; ---------------------------------------------------------------------------
 ;; Transient-states
@@ -801,7 +797,7 @@ respond to this toggle."
               (ivy-switch-buffer))
              ((configuration-layer/layer-used-p 'compleseus)
               (spacemacs/compleseus-switch-to-buffer))))
-  ("d" spacemacs/kill-this-buffer)
+  ("d" kill-current-buffer)
   ("x" kill-buffer-and-window)
   ("C-d" bury-buffer)
   ("z" recenter-top-bottom)
@@ -928,13 +924,13 @@ Select: _a_ _h_ _j_ _k_ _l_ _w_ _0_.._9_ Move: _H_ _J_ _K_ _L_ _r_ _R_ Split: _s
   ("w" other-window)
   ;; Move
   ("J" evil-window-move-very-bottom)
-  ("<S-down>" evil-window-move-very-bottom)
+  ("S-<down>" evil-window-move-very-bottom)
   ("K" evil-window-move-very-top)
-  ("<S-up>" evil-window-move-very-top)
+  ("S-<up>" evil-window-move-very-top)
   ("H" evil-window-move-far-left)
-  ("<S-left>" evil-window-move-far-left)
+  ("S-<left>" evil-window-move-far-left)
   ("L" evil-window-move-far-right)
-  ("<S-right>" evil-window-move-far-right)
+  ("S-<right>" evil-window-move-far-right)
   ("r" spacemacs/rotate-windows-forward)
   ("R" spacemacs/rotate-windows-backward)
   ;; Split
@@ -944,7 +940,7 @@ Select: _a_ _h_ _j_ _k_ _l_ _w_ _0_.._9_ Move: _H_ _J_ _K_ _L_ _r_ _R_ Split: _s
   ("v" split-window-right)
   ("V" split-window-right-and-focus)
   ("/" split-window-right-and-focus)
-  ("m" spacemacs/toggle-maximize-buffer)
+  ("m" spacemacs/toggle-maximize-window)
   ("|" spacemacs/maximize-vertically)
   ("_" spacemacs/maximize-horizontally)
   ;; Resize
@@ -1016,54 +1012,75 @@ otherwise it is scaled down."
 ;; Transparency transient-state
 
 (defun spacemacs/toggle-transparency (&optional frame)
-  "Toggle between transparent and opaque state for FRAME.
-If FRAME is nil, it defaults to the selected frame."
+  "Toggle between configured active/inactive transparency and opaque for FRAME.
+Uses spacemacs//frame-alpha-get-pair and spacemacs//frame-alpha-set-pair."
   (interactive)
-  (let ((alpha (frame-parameter frame 'alpha))
-        (dotfile-setting (cons dotspacemacs-active-transparency
-                               dotspacemacs-inactive-transparency)))
-    (if (equal alpha dotfile-setting)
-        (spacemacs/disable-transparency frame)
-      (spacemacs/enable-transparency frame dotfile-setting))))
+  (let* ((frame (or frame (selected-frame)))
+         (current (spacemacs//frame-alpha-get-pair frame))
+         (cfg-active (max frame-alpha-lower-limit
+                          (min 100
+                               (or (bound-and-true-p dotspacemacs-active-transparency)
+                                   90))))
+         (cfg-inactive (max frame-alpha-lower-limit
+                            (min 100
+                                 (or (bound-and-true-p dotspacemacs-inactive-transparency)
+                                     cfg-active))))
+         (target (cons cfg-active cfg-inactive)))
 
-(defun spacemacs/enable-transparency (&optional frame alpha)
-  "Enable transparency for FRAME.
-If FRAME is nil, it defaults to the selected frame.
-ALPHA is a pair of active and inactive transparency values. The
-default value for ALPHA is based on
-`dotspacemacs-active-transparency' and
-`dotspacemacs-inactive-transparency'."
-  (interactive)
-  (let ((alpha-setting (or alpha
-                           (cons dotspacemacs-active-transparency
-                                 dotspacemacs-inactive-transparency))))
-    (set-frame-parameter frame 'alpha alpha-setting)))
+    (if (equal current (cons 100 100))
+        (spacemacs//frame-alpha-set-pair frame cfg-active cfg-inactive)
+      (spacemacs//frame-alpha-set-pair frame 100 100))))
 
-(defun spacemacs/disable-transparency (&optional frame)
-  "Disable transparency for FRAME.
-If FRAME is nil, it defaults to the selected frame."
-  (interactive)
-  (set-frame-parameter frame 'alpha '(100 . 100)))
+(defun spacemacs//frame-alpha-get-pair (&optional frame)
+  "Return (ACTIVE . INACTIVE) alpha for FRAME, defaulting to the selected frame."
+  (let* ((frame (or frame (selected-frame)))
+         (a  (frame-parameter frame 'alpha))
+         (ab (frame-parameter frame 'alpha-background)))
+    (cond
+     ((and (consp a) (numberp (car a)) (numberp (cdr a))) a)
+     ((numberp a) (cons a a))
+     ((numberp ab) (cons ab ab))
+     (t (cons 100 100)))))
+
+(defun spacemacs//frame-alpha-set-pair (frame active inactive)
+  "Set FRAME transparency to ACTIVE when focused and INACTIVE when unfocused.
+Clamps values to [frame-alpha-lower-limit, 100], updates both 'alpha and
+'alpha-background, and forces an immediate redisplay. Returns the applied pair."
+  (let* ((frame (or frame (selected-frame)))
+         (a (max frame-alpha-lower-limit (min 100 (round active))))
+         (i (max frame-alpha-lower-limit (min 100 (round inactive)))))
+    (modify-frame-parameters
+     frame `((alpha . (,a . ,i))
+             (alpha-background . ,a)))
+    (redisplay t)
+    (cons a i)))
+
+(defvar spacemacs--transparency-step 5
+  "Step size for transparency adjustments.")
 
 (defun spacemacs/increase-transparency (&optional frame)
-  "Increase transparency for FRAME.
-If FRAME is nil, it defaults to the selected frame."
+  "Increase transparency (reduce alpha) for FRAME or the selected frame.
+Adjusts both active and inactive alphas by `spacemacs--transparency-step'."
   (interactive)
-  (let* ((current-alpha (or (car (frame-parameter frame 'alpha)) 100))
-         (increased-alpha (- current-alpha 5)))
-    (when (>= increased-alpha frame-alpha-lower-limit)
-      (set-frame-parameter frame 'alpha
-                           (cons increased-alpha increased-alpha)))))
+  (let* ((frame (or frame (selected-frame)))
+         (pair  (spacemacs//frame-alpha-get-pair frame))
+         (a     (car pair))
+         (i     (cdr pair)))
+    (spacemacs//frame-alpha-set-pair
+     frame (- a spacemacs--transparency-step)
+     (- i spacemacs--transparency-step))))
 
 (defun spacemacs/decrease-transparency (&optional frame)
-  "Decrease transparency for FRAME.
-If FRAME is nil, it defaults to the selected frame."
+  "Decrease transparency (increase alpha) for FRAME or the selected frame.
+Adjusts both active and inactive alphas by `spacemacs--transparency-step'."
   (interactive)
-  (let* ((current-alpha (or (car (frame-parameter frame 'alpha)) 100))
-         (decreased-alpha (+ current-alpha 5)))
-    (when (<= decreased-alpha 100)
-      (set-frame-parameter frame 'alpha
-                           (cons decreased-alpha decreased-alpha)))))
+  (let* ((frame (or frame (selected-frame)))
+         (pair  (spacemacs//frame-alpha-get-pair frame))
+         (a     (car pair))
+         (i     (cdr pair)))
+    (spacemacs//frame-alpha-set-pair
+     frame (+ a spacemacs--transparency-step)
+     (+ i spacemacs--transparency-step))))
 
 (spacemacs|define-transient-state scale-transparency
   :title "Frame Transparency Transient State"
@@ -1077,8 +1094,7 @@ If FRAME is nil, it defaults to the selected frame."
   ("j" spacemacs/decrease-transparency)
   ("T" spacemacs/toggle-transparency)
   ("q" nil :exit t))
-(spacemacs/set-leader-keys "TT"
-  'spacemacs/scale-transparency-transient-state/spacemacs/toggle-transparency)
+(spacemacs/set-leader-keys "TT" 'spacemacs/scale-transparency-transient-state/body)
 
 ;; end of Transparency Transient State
 
@@ -1123,7 +1139,7 @@ If FRAME is nil, it defaults to the selected frame."
       (set-frame-parameter frame 'alpha-background increased-alpha))))
 
 (defun spacemacs/decrease-background-transparency (&optional frame)
-  "Decrease backrgound transparency for FRAME.
+  "Decrease background transparency for FRAME.
 If FRAME is nil, it defaults to the selected frame."
   (interactive)
   (let* ((current-alpha (or (frame-parameter frame 'alpha-background) 100))

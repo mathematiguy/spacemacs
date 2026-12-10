@@ -1,6 +1,6 @@
-;;; funcs.el --- Spacemacs Evil Layer functions File
+;;; funcs.el --- Spacemacs Evil Layer functions File  -*- lexical-binding: nil; -*-
 ;;
-;; Copyright (c) 2012-2024 Sylvain Benner & Contributors
+;; Copyright (c) 2012-2025 Sylvain Benner & Contributors
 ;;
 ;; Author: Sylvain Benner <sylvain.benner@gmail.com>
 ;; URL: https://github.com/syl20bnr/spacemacs
@@ -32,8 +32,7 @@
 (defun spacemacs//enable-hs-minor-mode ()
   "Enable hs-minor-mode for code folding."
   (ignore-errors
-    (hs-minor-mode)
-    (spacemacs|hide-lighter hs-minor-mode)))
+    (hs-minor-mode)))
 
 (defun spacemacs//iedit-insert-state-hybrid (style)
   "If STYLE is hybrid, update `evil-iedit-insert-state' definition to enable
@@ -91,3 +90,49 @@ Otherwise, revert to the default behavior (i.e. enable `evil-insert-state')."
   "Load evil-lisp-state lazily"
   (require 'evil-lisp-state)
   (remove-hook 'prog-mode-hook #'spacemacs//load-evil-lisp-state))
+
+
+;; evil-nerd-commenter
+
+;; double all the commenting functions so that the inverse operations
+;; can be called without setting a flag
+(defun spacemacs/comment-or-uncomment-lines-inverse (&optional arg)
+  (interactive "p")
+  (let ((evilnc-invert-comment-line-by-line t))
+    (evilnc-comment-or-uncomment-lines arg)))
+
+(defun spacemacs/comment-or-uncomment-lines (&optional arg)
+  (interactive "p")
+  (let ((evilnc-invert-comment-line-by-line nil))
+    (evilnc-comment-or-uncomment-lines arg)))
+
+(defun spacemacs/copy-and-comment-lines-inverse (&optional arg)
+  (interactive "p")
+  (let ((evilnc-invert-comment-line-by-line t))
+    (evilnc-copy-and-comment-lines arg)))
+
+(defun spacemacs/copy-and-comment-lines (&optional arg)
+  (interactive "p")
+  (let ((evilnc-invert-comment-line-by-line nil))
+    (evilnc-copy-and-comment-lines arg)))
+
+(defun spacemacs/quick-comment-or-uncomment-to-the-line-inverse
+    (&optional arg)
+  (interactive "p")
+  (let ((evilnc-invert-comment-line-by-line t))
+    (evilnc-comment-or-uncomment-to-the-line arg)))
+
+(defun spacemacs/quick-comment-or-uncomment-to-the-line (&optional arg)
+  (interactive "p")
+  (let ((evilnc-invert-comment-line-by-line nil))
+    (evilnc-comment-or-uncomment-to-the-line arg)))
+
+(defun spacemacs/comment-or-uncomment-paragraphs-inverse (&optional arg)
+  (interactive "p")
+  (let ((evilnc-invert-comment-line-by-line t))
+    (evilnc-comment-or-uncomment-paragraphs arg)))
+
+(defun spacemacs/comment-or-uncomment-paragraphs (&optional arg)
+  (interactive "p")
+  (let ((evilnc-invert-comment-line-by-line nil))
+    (evilnc-comment-or-uncomment-paragraphs arg)))

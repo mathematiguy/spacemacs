@@ -1,6 +1,6 @@
 ;;; funcs.el --- compleseus Layer functions File for Spacemacs -*- lexical-binding: t; -*-
 ;;
-;; Copyright (c) 2012-2024 Sylvain Benner & Contributors
+;; Copyright (c) 2012-2025 Sylvain Benner & Contributors
 ;;
 ;; Author: Thanh Vuong <thanhvg@gmail.com>
 ;; URL: https://github.com/syl20bnr/spacemacs
@@ -21,21 +21,6 @@
 ;; along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 
-(defun spacemacs//compleseus-selectrum-hjkl-navigation (style)
-  "Set navigation on 'hjkl' for the given editing STYLE."
-  (cond
-   ((or (eq 'vim style)
-        (and (eq 'hybrid style)
-             hybrid-style-enable-hjkl-bindings))
-
-    (dolist (map (list selectrum-minibuffer-map))
-      (define-key map (kbd "C-j") 'selectrum-next-candidate)
-      (define-key map (kbd "C-k") 'selectrum-previous-candidate)))
-   (t
-    (define-key selectrum-minibuffer-map (kbd "C-j") 'selectrum-next-candidate)
-    (define-key selectrum-minibuffer-map (kbd "C-k") 'selectrum-previous-candidate))))
-
-
 (defun compleseus//persp-contain-buffer-p (buf)
   "Return non-nil if BUF is part of the current perspective.
 
@@ -49,30 +34,40 @@ non-nil."
 (defun spacemacs/compleseus-switch-to-buffer ()
   "`consult-buffer' with buffers provided by persp."
   (interactive)
-  (consult-buffer
-   `(consult--source-hidden-buffer
-     consult--source-persp-buffers
-     consult--source-modified-persp-buffers
-     consult--source-recent-file
-     consult--source-bookmark
-     consult--source-project-buffer-hidden
-     consult--source-project-recent-file-hidden)))
+  (consult-buffer (if (configuration-layer/package-used-p 'persp-mode)
+                      compleseus-switch-to-buffer-sources
+                    consult-buffer-sources)))
 
 (defun spacemacs/initial-search-input (&optional force-input)
-  "Get initial input from region for consult search functions. If region is not
-active and `force-input' is not nil, `thing-at-point' will be returned."
-  (if (region-active-p)
+  "Get initial input from region for consult search functions.
+
+If region is not active and FORCE-INPUT is non-nil, return the symbol at point.
+If FORCE-INPUT is nil or there is no symbol at point,
+return the empty string."
+  (if (use-region-p)
       (buffer-substring-no-properties
        (region-beginning) (region-end))
-    (if force-input (thing-at-point 'symbol t) ""))
-  )
+    (or (and force-input (thing-at-point 'symbol t))
+        "")))
+
+(defvar compleseus--last-search-directory nil
+  "The directory chosen in the last `spacemacs/compleseus-search' prompt.")
 
 (defun spacemacs/compleseus-search (force-initial-input initial-directory)
-  (let* ((initial-input (rxt-quote-pcre
+  (let* ((initial-input (regexp-quote
                          (spacemacs/initial-search-input force-initial-input)))
          (default-directory
-          (or initial-directory (read-directory-name "Start from directory: "))))
+          (or initial-directory
+              (prog1 (setq compleseus--last-search-directory
+                           (read-directory-name "Start from directory: "))
+                ;; Otherwise `vertico-repeat' records the search as `vertico-exit'.
+                (setq this-command #'spacemacs/compleseus-search-last-directory)))))
     (consult-ripgrep default-directory initial-input)))
+
+(defun spacemacs/compleseus-search-last-directory ()
+  "Search `compleseus--last-search-directory' without prompting."
+  (interactive)
+  (spacemacs/compleseus-search nil compleseus--last-search-directory))
 
 (defun spacemacs/consult-line ()
   (interactive)
@@ -84,17 +79,31 @@ active and `force-input' is not nil, `thing-at-point' will be returned."
   (consult-line
    (spacemacs/initial-search-input t)))
 
-(defun spacemacs/consult-line-multi (&optional query)
-  (interactive "P")
-  (consult-line-multi
-   query
-   (spacemacs/initial-search-input)))
+(defun spacemacs/consult-line-multi (&optional toggle-restrict)
+  "Search project buffers using `consult-line-multi'.
+If the prefix argument TOGGLE-RESTRICT is non-nil, search all buffers.
 
-(defun spacemacs/consult-line-multi-symbol (&optional query)
+If the region is active, it is used as the initial input.
+
+The effect of the prefix argument can be inverted by setting
+`compleseus-buffer-search-restrict-project' to nil."
   (interactive "P")
-  (consult-line-multi
-   query
-   (spacemacs/initial-search-input t)))
+  (unless compleseus-buffer-search-restrict-project
+    (setq toggle-restrict (not toggle-restrict)))
+  (consult-line-multi toggle-restrict (spacemacs/initial-search-input)))
+
+(defun spacemacs/consult-line-multi-symbol (&optional toggle-restrict)
+  "Search project buffers using `consult-line-multi'.
+If the prefix argument TOGGLE-RESTRICT is non-nil, search all buffers.
+
+The active region or symbol at point is used as the initial input.
+
+The effect of the prefix argument can be inverted by setting
+`compleseus-buffer-search-restrict-project' to nil."
+  (interactive "P")
+  (unless compleseus-buffer-search-restrict-project
+    (setq toggle-restrict (not toggle-restrict)))
+  (consult-line-multi toggle-restrict (spacemacs/initial-search-input t)))
 
 (defun spacemacs/embark-consult-line-multi (buffer-names)
   "Embark action to search in any subset of buffers using `consult-line-multi'.
@@ -153,6 +162,80 @@ This solves the problem: Binding a key to: `find-file' calls: `ido-find-file'"
   (interactive)
   (call-interactively 'find-file))
 
+(defun spacemacs/compleseus-find-file-below ()
+  "Find a file anywhere below the directory in the current file-name prompt.
+
+Like ivy's `counsel-file-jump', list all files below the directory
+typed so far with fd (or find, if fd is not installed), and filter
+them with `completing-read' using the rest of the input as the initial
+query.
+
+In the search prompt, \\``' returns to the original prompt with the
+search query in place of the file name."
+  (interactive)
+  (let* ((typed-dir (or (file-name-directory (minibuffer-contents)) ""))
+         (input (substitute-in-file-name (minibuffer-contents)))
+         (default-directory
+          (expand-file-name (or (file-name-directory input) default-directory)))
+         (fd (or (executable-find "fdfind" t) (executable-find "fd" t)))
+         (files (with-delayed-message
+                    (0.5 (format "Listing files below %s..."
+                                 (abbreviate-file-name default-directory)))
+                  (with-temp-buffer
+                    ;; `process-file' runs on the remote host over TRAMP.
+                    ;; Discard stderr, so errors don't become candidates.
+                    (if fd
+                        (process-file fd nil '(t nil) nil "--color=never")
+                      (process-file "find" nil '(t nil) nil "." "-mindepth" "1"))
+                    (mapcar (lambda (file) (string-remove-prefix "./" file))
+                            (split-string (buffer-string) "\n" t)))))
+         (completion-category-overrides
+          ;; These are files, but unlike `find-file' which completes
+          ;; per-component, fall back to `completion-styles'.  (See
+          ;; `completion-category-overrides' in packages.el).
+          (cons '(file (styles)) completion-category-overrides))
+         (table (lambda (string pred action)
+                  (if (eq action 'metadata)
+                      '(metadata (category . file))
+                    (complete-with-action action files string pred))))
+         (resume-outer-prompt nil)
+         (result
+          (minibuffer-with-setup-hook
+              (:append (lambda ()
+                         (use-local-map
+                          (make-composed-keymap
+                           (define-keymap
+                             ;; `exit-minibuffer' returns the query, skipping
+                             ;; the require-match check.
+                             "`" (lambda ()
+                                   (interactive)
+                                   (setq resume-outer-prompt t)
+                                   (exit-minibuffer)))
+                           (current-local-map)))))
+            (let ((enable-recursive-minibuffers t))
+              (completing-read (format "Find below %s: "
+                                       (abbreviate-file-name default-directory))
+                               table nil t (file-name-nondirectory input))))))
+    (delete-minibuffer-contents)
+    (insert typed-dir result)
+    (unless resume-outer-prompt (exit-minibuffer))))
+
+(defvar-keymap compleseus-file-prompt-map
+  :doc "Keymap active in file-name prompts, in addition to `vertico-map'."
+  "`" #'spacemacs/compleseus-find-file-below)
+
+(defun compleseus//setup-file-prompt ()
+  "Activate `compleseus-file-prompt-map' in file-name prompts."
+  ;; `minibuffer-completing-file-name' is non-nil when completing a file name.
+  ;;
+  ;; A comment in minibuffer.el calls it internal-ish, but keeps it non-obsolete
+  ;; for the sake of `rfn-eshadow-setup-minibuffer', and mentions that checking
+  ;; `minibuffer-completion-table' against `read-file-name-internal' is
+  ;; "probably even worse".  For now, it's the least-bad API to rely on.
+  (when minibuffer-completing-file-name
+    (use-local-map (make-composed-keymap compleseus-file-prompt-map
+                                         (current-local-map)))))
+
 ;; persp-mode stuff
 (defun spacemacs/compleseus-spacemacs-layout-layouts ()
   (interactive)
@@ -160,6 +243,13 @@ This solves the problem: Binding a key to: `find-file' calls: `ido-find-file'"
    (completing-read "Layouts:" (persp-names))))
 
 ;; vertico
+(defun spacemacs/embark-select ()
+  "Select the current candidate in the vertico buffer
+to act on with `embark-act-all', and move to the next candidate."
+  (interactive)
+  (embark-select)
+  (vertico-next))
+
 (defun spacemacs/embark-preview ()
   "Previews candidate in vertico buffer, unless it's a consult command"
   (interactive)
@@ -178,20 +268,6 @@ This solves the problem: Binding a key to: `find-file' calls: `ido-find-file'"
   "Go backward N candidates and preview"
   (interactive)
   (vertico-previous (or n 1))
-  (spacemacs/embark-preview))
-
-;; selectrum
-
-(defun spacemacs/selectrum-next-candidate-preview (&optional n)
-  "Go forward N candidates and preview"
-  (interactive)
-  (selectrum-next-candidate (or n 1))
-  (spacemacs/embark-preview))
-
-(defun spacemacs/selectrum-previous-candidate-preview (&optional n)
-  "Go backward N candidates and preview"
-  (interactive)
-  (selectrum-previous-candidate (or n 1))
   (spacemacs/embark-preview))
 
 ;; which-key integration functions for embark
@@ -226,55 +302,28 @@ targets."
          (remq #'spacemacs/embark-which-key-indicator embark-indicators)))
     (apply fn args)))
 
-(defun spacemacs/embark-action-completing-read ()
-  "Bypass `embark-act' and execute `embark-keymap-help' directly.
+(defvar embark-prompter)
 
-This function mimics the Helm action menu.
-Note: this function relies on embark internals and might break upon embark updates.
-"
-  (interactive)
+(defun spacemacs/embark-action-completing-read (&optional arg)
+  "Like `embark-act', but always choose the action with `completing-read'.
+
+This function mimics the Helm action menu.  ARG is passed to `embark-act'."
+  (interactive "P")
   (require 'embark)
-  (let* ((targets (or (embark--targets) (user-error "No target found")))
-         (indicators (mapcar #'funcall embark-indicators))
-         (default-done nil))
-    (unwind-protect
-        (while
-            (let* ((target (car targets))
-                   (action (embark-completing-read-prompter
-                            (let ((embark-default-action-overrides
-                                   (if default-done
-                                       `((t . ,default-done))
-                                     embark-default-action-overrides)))
-                              (embark--action-keymap (plist-get target :type)
-                                                     (cdr targets)))
-                            nil))
-                   (default-action (or default-done
-                                       (embark--default-action
-                                        (plist-get target :type)))))
-              ;; if the action is non-repeatable, cleanup indicator now
-              (mapc #'funcall indicators)
-              (condition-case err
-                  (embark--act
-                   action
-                   (if (and (eq action default-action)
-                            (eq action embark--command)
-                            (not (memq action embark-multitarget-actions)))
-                       (embark--orig-target target)
-                     target)
-                   (embark--quit-p action))
-                (user-error
-                 (funcall (if repeat #'message #'user-error)
-                          "%s" (cadr err))))))
-      (mapc #'funcall indicators))))
+  (let ((embark-prompter #'embark-completing-read-prompter))
+    (embark-act arg)))
 
 (defun spacemacs/minibuffer-default-add-function ()
-  "See `minibuffer-default-add-function'"
-  (with-selected-window (minibuffer-selected-window)
-    (delete-dups
-     (delq nil
-           (list (thing-at-point 'symbol)
-                 (thing-at-point 'list)
-                 (thing-at-point-url-at-point))))))
+  "Add the symbol, list and URL at point to `minibuffer-default'.
+See `minibuffer-default-add-function'."
+  (let ((defaults (ensure-list minibuffer-default)))
+    (with-selected-window (minibuffer-selected-window)
+      (delete-dups
+       (delq nil
+             (append defaults
+                     (list (thing-at-point 'symbol)
+                           (thing-at-point 'list)
+                           (thing-at-point-url-at-point))))))))
 
 (defun spacemacs/consult-jump-in-buffer ()
   "Jump in buffer with `consult-imenu' or `consult-org-heading' if in org-mode"
@@ -284,47 +333,54 @@ Note: this function relies on embark internals and might break upon embark updat
     ((eq major-mode 'org-mode) 'consult-org-heading)
     (t 'consult-imenu))))
 
-(defun spacemacs/compleseus-grep-change-to-wgrep-mode ()
+(defun spacemacs/consult-narrow-cycle-backward ()
+  "Cycle backward through the narrowing keys."
   (interactive)
-  (require 'wgrep)
-  (wgrep-change-to-wgrep-mode)
-  (evil-normal-state))
+  (when-let* ((narrow-keys (plist-get consult--narrow-config :keys)))
+    (consult-narrow
+     (if consult--narrow
+         (let ((idx (seq-position narrow-keys
+                                  (assq consult--narrow narrow-keys))))
+           (unless (eq idx 0)
+             (car (nth (1- idx) narrow-keys))))
+       (caar (last narrow-keys))))))
+
+(defun spacemacs/consult-narrow-cycle-forward ()
+  "Cycle forward through the narrowing keys."
+  (interactive)
+  (when-let* ((narrow-keys (plist-get consult--narrow-config :keys)))
+    (consult-narrow
+     (if consult--narrow
+         (let ((idx (seq-position narrow-keys
+                                  (assq consult--narrow narrow-keys))))
+           (unless (eq idx (1- (length narrow-keys)))
+             (car (nth (1+ idx) narrow-keys))))
+       (caar narrow-keys)))))
 
 (defun spacemacs/consult-edit ()
-  "Export the consult buffer and make the buffer editable righ away."
+  "Export the consult buffer and make the buffer editable right away."
   (interactive)
   (require 'embark)
   (let ((embark-after-export-hook
-         '(spacemacs/compleseus-grep-change-to-wgrep-mode)))
+         (list (lambda ()
+                 (cond
+                  ((derived-mode-p 'grep-mode)
+                   (spacemacs/grep-change-to-wgrep-mode))
+                  ((derived-mode-p 'occur-mode)
+                   (occur-edit-mode)))))))
     (embark-export)))
 
-(defun spacemacs/wgrep-finish-edit ()
-  "Set back the default evil state when finishing editing."
-  (interactive)
-  (wgrep-finish-edit)
-  (spacemacs//grep-set-evil-state))
+(defvar compleseus--previous-preview-keys nil
+  "variable to store the former value of preview keys or nil if the preview
+ has not been toggled on")
 
-(defun spacemacs/wgrep-abort-changes ()
-  "Set back the default evil state when aborting editing."
+(defun spacemacs/consult-toggle-preview ()
+  "Toggle auto-preview mode for compleseus buffers"
   (interactive)
-  (wgrep-abort-changes)
-  (spacemacs//grep-set-evil-state))
-
-(defun spacemacs//grep-set-evil-state ()
-  "Set the evil state for the read-only grep buffer given the current editing style."
-  (if (eq dotspacemacs-editing-style 'emacs)
-      (evil-emacs-state)
-    (evil-motion-state)))
-
-(defun spacemacs/wgrep-abort-changes-and-quit ()
-  "Abort changes and quit."
-  (interactive)
-  (spacemacs/wgrep-abort-changes)
-  (quit-window))
-
-(defun spacemacs/wgrep-save-changes-and-quit ()
-  "Save changes and quit."
-  (interactive)
-  (spacemacs/wgrep-finish-edit)
-  (wgrep-save-all-buffers)
-  (quit-window))
+  (if (eq compleseus--previous-preview-keys nil)
+      (setq compleseus--previous-preview-keys consult-preview-key
+            consult-preview-key '(:debounce 0.5 any))
+    (setq consult-preview-key compleseus--previous-preview-keys
+          compleseus--previous-preview-keys nil)
+    )
+  )

@@ -1,6 +1,6 @@
-;;; packages.el --- Spacemacs Evil Layer packages File
+;;; packages.el --- Spacemacs Evil Layer packages File  -*- lexical-binding: nil; -*-
 ;;
-;; Copyright (c) 2012-2024 Sylvain Benner & Contributors
+;; Copyright (c) 2012-2025 Sylvain Benner & Contributors
 ;;
 ;; Author: Sylvain Benner <sylvain.benner@gmail.com>
 ;; URL: https://github.com/syl20bnr/spacemacs
@@ -25,13 +25,14 @@
       '(
         evil-anzu
         evil-args
-        evil-collection
+        (evil-collection :toggle (not (eq dotspacemacs-editing-style 'emacs)))
         evil-cleverparens
         (evil-escape :location (recipe :fetcher github
                                        :repo "smile13241324/evil-escape"))
         evil-exchange
         evil-goggles
-        evil-iedit-state
+        (evil-iedit-state :location (recipe :fetcher github
+                                            :repo "smile13241324/evil-iedit-state"))
         evil-indent-plus
         evil-lion
         evil-lisp-state
@@ -44,7 +45,7 @@
         (evil-unimpaired :location (recipe :fetcher local))
         evil-visual-mark-mode
         evil-visualstar
-        (hs-minor-mode :location built-in)
+        (hideshow :location built-in)
         vi-tilde-fringe
         eldoc))
 
@@ -103,12 +104,6 @@
     ;; `evil-cp-change' should move the point, see https://github.com/luxbock/evil-cleverparens/pull/71
     (evil-set-command-properties 'evil-cp-change :move-point t)))
 
-(defun spacemacs-evil/init-evil-ediff ()
-  (use-package evil-ediff
-    :after (ediff)
-    :if (memq dotspacemacs-editing-style '(hybrid vim))))
-
-
 (defun spacemacs-evil/init-evil-collection ()
   (use-package evil-collection
     :after evil
@@ -116,13 +111,17 @@
     (setq evil-collection-mode-list spacemacs-evil-collection-allowed-list)
     (setq evil-collection-want-unimpaired-p nil)
     (evil-collection-init)
+    ;; evil-collection >= 3.0 binds `g r' in `special-mode-map' for normal
+    ;; state only, but Spacemacs opens `special-mode' buffers in motion state.
+    ;; Restore the direct binding for `special-mode-map' alone: overriding the
+    ;; `refresh' entry globally breaks dired, where `g' is not a prefix key.
+    (evil-collection-define-key nil 'special-mode-map "gr" 'revert-buffer)
     ;; replace `dired-goto-file' with equivalent helm and ivy functions:
     ;; `spacemacs/helm-find-files' fuzzy matching and other features
     ;; `spacemacs/counsel-find-file' more `M-o' actions
-    (with-eval-after-load 'dired
-      (evil-define-key 'normal dired-mode-map "J"
-        (cond ((configuration-layer/layer-used-p 'helm) 'spacemacs/helm-find-files)
-              ((configuration-layer/layer-used-p 'ivy) 'spacemacs/counsel-find-file))))))
+    (evil-define-key 'normal dired-mode-map "J"
+      (cond ((configuration-layer/layer-used-p 'helm) 'spacemacs/helm-find-files)
+            ((configuration-layer/layer-used-p 'ivy) 'spacemacs/counsel-find-file)))))
 
 (defun spacemacs-evil/init-evil-escape ()
   (use-package evil-escape
@@ -151,9 +150,9 @@
       (define-key evil-normal-state-map evil-exchange-key 'evil-exchange)
       (define-key evil-visual-state-map evil-exchange-key 'evil-exchange)
       (define-key evil-normal-state-map evil-exchange-cancel-key
-        'evil-exchange-cancel)
+                  'evil-exchange-cancel)
       (define-key evil-visual-state-map evil-exchange-cancel-key
-        'evil-exchange-cancel))))
+                  'evil-exchange-cancel))))
 
 (defun spacemacs-evil/init-evil-goggles ()
   (use-package evil-goggles
@@ -191,7 +190,7 @@
     (spacemacs//iedit-state-TAB-key-bindings dotspacemacs-editing-style)
     ;; activate leader in iedit and iedit-insert states
     (define-key evil-iedit-state-map
-      (kbd dotspacemacs-leader-key) spacemacs-default-map)
+                (kbd dotspacemacs-leader-key) spacemacs-default-map)
     (spacemacs//iedit-insert-state-hybrid dotspacemacs-editing-style)
     (add-hook 'spacemacs-editing-style-hook
               #'spacemacs//iedit-insert-state-hybrid)))
@@ -205,9 +204,9 @@
     (define-key evil-inner-text-objects-map "I" 'evil-indent-plus-i-indent-up)
     (define-key evil-outer-text-objects-map "I" 'evil-indent-plus-a-indent-up)
     (define-key evil-inner-text-objects-map "J"
-      'evil-indent-plus-i-indent-up-down)
+                'evil-indent-plus-i-indent-up-down)
     (define-key evil-outer-text-objects-map "J"
-      'evil-indent-plus-a-indent-up-down)))
+                'evil-indent-plus-a-indent-up-down)))
 
 (defun spacemacs-evil/init-evil-lion ()
   (use-package evil-lion
@@ -232,6 +231,9 @@
       :override-minor-modes t
       :override-mode-name spacemacs-leader-override-mode)
 
+    (define-key evil-lisp-state-map "u" 'evil-undo)
+    (define-key evil-lisp-state-map (kbd "C-r") 'evil-redo)
+
     (spacemacs/set-leader-keys "k" evil-lisp-state-map)
     (spacemacs/declare-prefix
       "k" "lisp"
@@ -244,49 +246,6 @@
   (use-package evil-nerd-commenter
     :commands evilnc-comment-operator
     :init
-    ;; double all the commenting functions so that the inverse operations
-    ;; can be called without setting a flag
-    (defun spacemacs/comment-or-uncomment-lines-inverse (&optional arg)
-      (interactive "p")
-      (let ((evilnc-invert-comment-line-by-line t))
-        (evilnc-comment-or-uncomment-lines arg)))
-
-    (defun spacemacs/comment-or-uncomment-lines (&optional arg)
-      (interactive "p")
-      (let ((evilnc-invert-comment-line-by-line nil))
-        (evilnc-comment-or-uncomment-lines arg)))
-
-    (defun spacemacs/copy-and-comment-lines-inverse (&optional arg)
-      (interactive "p")
-      (let ((evilnc-invert-comment-line-by-line t))
-        (evilnc-copy-and-comment-lines arg)))
-
-    (defun spacemacs/copy-and-comment-lines (&optional arg)
-      (interactive "p")
-      (let ((evilnc-invert-comment-line-by-line nil))
-        (evilnc-copy-and-comment-lines arg)))
-
-    (defun spacemacs/quick-comment-or-uncomment-to-the-line-inverse
-        (&optional arg)
-      (interactive "p")
-      (let ((evilnc-invert-comment-line-by-line t))
-        (evilnc-comment-or-uncomment-to-the-line arg)))
-
-    (defun spacemacs/quick-comment-or-uncomment-to-the-line (&optional arg)
-      (interactive "p")
-      (let ((evilnc-invert-comment-line-by-line nil))
-        (evilnc-comment-or-uncomment-to-the-line arg)))
-
-    (defun spacemacs/comment-or-uncomment-paragraphs-inverse (&optional arg)
-      (interactive "p")
-      (let ((evilnc-invert-comment-line-by-line t))
-        (evilnc-comment-or-uncomment-paragraphs arg)))
-
-    (defun spacemacs/comment-or-uncomment-paragraphs (&optional arg)
-      (interactive "p")
-      (let ((evilnc-invert-comment-line-by-line nil))
-        (evilnc-comment-or-uncomment-paragraphs arg)))
-
     (define-key evil-normal-state-map "gc" 'evilnc-comment-operator)
     (define-key evil-normal-state-map "gy" 'spacemacs/copy-and-comment-lines)
 
@@ -378,33 +337,35 @@
                evil-visualstar/begin-search-backward)
     :init
     (define-key evil-visual-state-map (kbd "*")
-      'evil-visualstar/begin-search-forward)
+                'evil-visualstar/begin-search-forward)
     (define-key evil-visual-state-map (kbd "#")
-      'evil-visualstar/begin-search-backward)))
+                'evil-visualstar/begin-search-backward)))
 
-(defun spacemacs-evil/init-hs-minor-mode ()
-  (add-hook 'prog-mode-hook 'spacemacs//enable-hs-minor-mode))
+(defun spacemacs-evil/init-hideshow ()
+  (add-hook 'prog-mode-hook 'spacemacs//enable-hs-minor-mode)
+  (with-eval-after-load 'hideshow
+    (spacemacs|hide-lighter hs-minor-mode)))
 
 (defun spacemacs-evil/init-vi-tilde-fringe ()
   (spacemacs|do-after-display-system-init
-   (use-package vi-tilde-fringe
-     :init
-     (global-vi-tilde-fringe-mode)
-     (spacemacs|add-toggle vi-tilde-fringe
-       :mode global-vi-tilde-fringe-mode
-       :documentation
-       "Globally display a ~ on empty lines in the fringe."
-       :evil-leader "T~")
-     ;; don't enable it on some special buffers
-     (with-current-buffer spacemacs-buffer-name
-       (spacemacs/disable-vi-tilde-fringe))
-     (add-hook 'which-key-init-buffer-hook 'spacemacs/disable-vi-tilde-fringe)
-     ;; after a major mode is loaded, check if the buffer is read only
-     ;; if so, disable vi-tilde-fringe-mode
-     (add-hook 'after-change-major-mode-hook
-               'spacemacs/disable-vi-tilde-fringe-read-only)
-     ;; TODO move this hook if/when we have a layer for eww
-     (spacemacs/add-to-hooks 'spacemacs/disable-vi-tilde-fringe
-                             '(eww-mode-hook))
-     :config
-     (spacemacs|hide-lighter vi-tilde-fringe-mode))))
+    (use-package vi-tilde-fringe
+      :init
+      (global-vi-tilde-fringe-mode)
+      (spacemacs|add-toggle vi-tilde-fringe
+        :mode global-vi-tilde-fringe-mode
+        :documentation
+        "Globally display a ~ on empty lines in the fringe."
+        :evil-leader "T~")
+      ;; don't enable it on some special buffers
+      (with-current-buffer spacemacs-buffer-name
+        (spacemacs/disable-vi-tilde-fringe))
+      (add-hook 'which-key-init-buffer-hook 'spacemacs/disable-vi-tilde-fringe)
+      ;; after a major mode is loaded, check if the buffer is read only
+      ;; if so, disable vi-tilde-fringe-mode
+      (add-hook 'after-change-major-mode-hook
+                'spacemacs/disable-vi-tilde-fringe-read-only)
+      ;; TODO move this hook if/when we have a layer for eww
+      (spacemacs/add-to-hooks 'spacemacs/disable-vi-tilde-fringe
+                              '(eww-mode-hook))
+      :config
+      (spacemacs|hide-lighter vi-tilde-fringe-mode))))

@@ -1,19 +1,20 @@
-;;; package-build.el --- Tools for assembling a package archive  -*- lexical-binding:t; coding:utf-8 -*-
+;;; package-build.el --- Curate an Emacs Lisp package archive  -*- lexical-binding:t; coding:utf-8 -*-
 
-;; Copyright (C) 2011-2024 Donald Ephraim Curtis
-;; Copyright (C) 2012-2024 Steve Purcell
-;; Copyright (C) 2016-2024 Jonas Bernoulli
-;; Copyright (C) 2009 Phil Hagelberg
+;; Copyright (C) 2011-2021 Donald Ephraim Curtis
+;; Copyright (C) 2012-2021 Steve Purcell
+;; Copyright (C) 2016-2026 Jonas Bernoulli
 
 ;; Author: Donald Ephraim Curtis <dcurtis@milkbox.net>
 ;;     Steve Purcell <steve@sanityinc.com>
-;;     Jonas Bernoulli <emacs.package-build@jonas.bernoulli.dev>
-;;     Phil Hagelberg <technomancy@gmail.com>
+;;     Jonas Bernoulli <jonas@bernoulli.dev>
+;; Maintainer: Jonas Bernoulli <jonas@bernoulli.dev>
 ;; Homepage: https://github.com/melpa/package-build
 ;; Keywords: maint tools
 
-;; Package-Version: 4.0.0.50-git
-;; Package-Requires: ((emacs "26.1") (compat "27.1"))
+;; Package-Version: 5.1.1
+;; Package-Requires: (
+;;     (emacs  "29.1")
+;;     (compat "31.1"))
 
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
@@ -32,19 +33,20 @@
 
 ;;; Commentary:
 
-;; This file allows a curator to publish an archive of Emacs packages.
+;; This package allows a curator to publish an Emacs Lisp package
+;; archive.  The archive is generated from a set of recipes, which
+;; describe Emacs Lisp projects and repositories from which to get
+;; them.
 
-;; The archive is generated from a set of recipes, which describe elisp
-;; projects and repositories from which to get them.  The term "package"
-;; here is used to mean a specific version of a project that is prepared
-;; for download and installation.
+;; This package is used by, and maintained as part of, MELPA.
+;; You can also use it to create your own ELPA with little effort,
+;; see https://codeberg.org/tarsius/myelpa/wiki.
 
 ;;; Code:
 
 (require 'cl-lib)
 (require 'compat nil t)
 (require 'pcase)
-(require 'subr-x)
 
 (require 'package)
 (require 'lisp-mnt)
@@ -55,39 +57,56 @@
 
 ;;; Options
 
-(defvar package-build--melpa-base
-  (file-name-directory
-   (directory-file-name
-    (file-name-directory (or load-file-name (buffer-file-name))))))
-
 (defgroup package-build nil
-  "Tools for building package.el-compliant packages from upstream source code."
+  "Curate an Emacs Lisp package archive."
   :group 'development)
 
+(defcustom package-build-directory
+  (let ((dir (file-name-directory
+              (directory-file-name
+               (file-name-directory
+                (or load-file-name (buffer-file-name)))))))
+    (if (and (file-directory-p (expand-file-name "package-build" dir))
+             (file-directory-p (expand-file-name "packages" dir))
+             (file-directory-p (expand-file-name "recipes" dir)))
+        dir
+      (locate-user-emacs-file "package-build/")))
+  "Parent directory of directories used by `package-build'.
+
+The other directories can be configured using dedicated options, but
+as long as you want to keep everything below a common directory, it
+is easier to customize just this option.  Restart Emacs for that to
+take effect."
+  :type 'directory)
+
 (defcustom package-build-working-dir
-  (expand-file-name "working/" package-build--melpa-base)
-  "Directory in which to keep checkouts."
-  :group 'package-build
-  :type 'string)
+  (expand-file-name "working/" package-build-directory)
+  "Directory used to checkout package repositories.
+
+Usually this is a subdirectory of `package-build-directory'."
+  :type 'directory)
 
 (defcustom package-build-archive-dir
-  (expand-file-name "packages/" package-build--melpa-base)
-  "Directory in which to keep compiled archives."
-  :group 'package-build
-  :type 'string)
+  (expand-file-name "packages/" package-build-directory)
+  "Directory used to store build package archives.
+
+Usually this is a subdirectory of `package-build-directory'."
+  :set-after '(package-build-directory)
+  :type 'directory)
 
 (defcustom package-build-recipes-dir
-  (expand-file-name "recipes/" package-build--melpa-base)
-  "Directory containing recipe files."
-  :group 'package-build
-  :type 'string)
+  (expand-file-name "recipes/" package-build-directory)
+  "Directory containing package recipe files.
+
+Usually this is a subdirectory of `package-build-directory'."
+  :set-after '(package-build-directory)
+  :type 'directory)
 
 (defcustom package-build-verbose t
-  "When non-nil, then print additional progress information."
-  :group 'package-build
+  "Whether to print additional progress information during builds."
   :type 'boolean)
 
-(defcustom package-build-stable nil
+(defcustom package-build-releases nil
   "Whether to build release or snapshot packages.
 
 If nil, snapshot packages are build, otherwise release packages
@@ -95,99 +114,99 @@ are build.  `package-build-snapshot-version-functions' and/or
 `package-build-release-version-functions' are used to determine
 the appropriate version for each package and how the version
 string is formatted."
-  :group 'package-build
   :type 'boolean)
 
-(defcustom package-build-all-publishable (not package-build-stable)
+(defcustom package-build-all-publishable t
   "Whether even packages that lack a release can be published.
 
 This option is used to determine whether failure to come up with
-a version string should be considered an error or not.
-
-Currently this defaults to (not package-build-stable), but the
-default is likely to be changed to just `t' in the future.  See
-also the commit that added this option."
-  :group 'package-build
-  :type 'boolean
-  :set-after '(package-build-stable))
-
-(make-obsolete-variable 'package-build-get-version-function
-                        'package-build-stable
-                        "Package-Build 5.0.0")
-(defvar package-build-get-version-function nil
-  "This variable is obsolete and its value should be nil.
-If this is non-nil, then it overrides
-`package-build-release-version-functions' and
-`package-build-snapshot-version-functions'.")
+a version string should be considered an error or not."
+  :type 'boolean)
 
 (defcustom package-build-release-version-functions
-  (list #'package-build-tag-version)
+  (list #'package-build-tag-version
+        #'package-build-header-version
+        #'package-build-fallback-version)
   "Functions used to determine the current release of a package.
 
-Each function is called in order, with the recipe object as
-argument, until one returns non-nil.  The returned value must
-have the form (COMMIT TIME VERSION), where COMMIT is the commit
-chosen by the function, TIME is its committer date, and VERSION
-is the version string chosen for COMMIT.
-
-If obsolete `package-build-get-version-function' is non-nil,
-then that overrides the value set here."
-  :group 'package-build
+Each function is called in order, with the recipe object as argument,
+until one returns non-nil.  The returned value must have the form
+\(COMMIT TIME VERSION REVDESC [TAG]), where COMMIT is the hash of the
+commit chosen by the function, TIME is its committer date, VERSION is
+the version string chosen for COMMIT, and REVDESC is a representation
+of COMMIT.  If a tag was involve in determining the version, then TAG
+is that tag and REVDESC contains that tag and an abbreviated commit
+hash.  If TAG exactly matches COMMIT, then REVDESC is just that TAG.
+Otherwise if no tag was involved then TAG is omitted and REVDESC is
+an abbreviation of COMMIT."
   :type 'hook
   :options (list #'package-build-tag-version
                  #'package-build-header-version
-                 #'package-build-pkg-version))
+                 #'package-build-fallback-version))
 
 (defcustom package-build-snapshot-version-functions
-  (list #'package-build-timestamp-version)
+  (list #'package-build-release+date+count-version)
   "Function used to determine the current snapshot of a package.
 
-Each function is called in order, with the recipe object as
-argument, until one returns non-nil.  The returned value must
-have the form (COMMIT TIME VERSION), where COMMIT is the commit
-chosen by the function, TIME is its committer date, and VERSION
-is the version string chosen for COMMIT.
+Each function is called in order, with the recipe object as argument,
+until one returns non-nil.  The returned value must have the form
+\(COMMIT TIME VERSION REVDESC [TAG]), where COMMIT is the hash of the
+commit chosen by the function, TIME is its committer date, VERSION is
+the version string chosen for COMMIT, and REVDESC is a representation
+of COMMIT.  If a tag was involve in determining the version, then TAG
+is that tag and REVDESC contains that tag and an abbreviated commit
+hash.  If TAG exactly matches COMMIT, then REVDESC is just that TAG.
+Otherwise if no tag was involved then TAG is omitted and REVDESC is
+an abbreviation of COMMIT.
 
 Some of the functions that return snapshot versions, internally
 use `package-build-release-version-functions' to determine the
-current release, which they use as part of the returned VERSION.
-
-If obsolete `package-build-get-version-function' is non-nil,
-then that overrides the value set here."
-  :group 'package-build
+current release, which they use as part of the returned VERSION."
   :type 'hook
   :options (list #'package-build-release+count-version
+                 #'package-build-release+onecount-version
+                 #'package-build-release+date+count-version
                  #'package-build-release+timestamp-version
                  #'package-build-timestamp-version))
+
+(defcustom package-build-minimal-release-components 0
+  "Minimal number of version components before \".0.SNAPSHOT\".
+When constructing a snapshot version of the form \"RELEASE.0.SNAPSHOT\",
+this option controls whether additional \".0\" components are appended
+to RELEASE.  Use 0 to add no filling components."
+  :type 'natnum)
 
 (defcustom package-build-predicate-function nil
   "Predicate used by `package-build-all' to determine which packages to build.
 If non-nil, this function is called with the recipe object as
 argument, and must return non-nil if the package is to be build.
 If nil (the default), then all packages are build."
-  :group 'package-build
   :type '(choice (const :tag "build all") function))
 
 (defcustom package-build-build-function
-  #'package-build--build-multi-file-package
+  #'package-build--build-package
   "Low-level function used to build a package.
-By default a tarball is used for all packages, including those
-consisting of a single file.  It this is nil, then single-file
-packages are distributed without using tarballs."
-  :group 'package-build
-  :type '(choice (const :tag "use tarball for all packages"
-                        package-build--build-multi-file-package)
-                 (const :tag "only use tarball for multi-file packages" nil)
-                 function))
 
-;; NOTE that these hooks are still experimental.  Let me know if these
-;; are potentially useful for you and whether any changes are required
-;; to make them more appropriate for your usecase.
-(defvar package-build-worktree-function #'package-recipe--working-tree)
-(defvar package-build-early-worktree-function #'package-recipe--working-tree)
-(defvar package-build-fetch-function #'package-build--fetch)
-(defvar package-build-checkout-function #'package-build--checkout)
-(defvar package-build-cleanup-function #'package-build--cleanup)
+The default, `package-build--build-package', extracts metadata from
+the library whose name matches the name of the package, and creates
+a tarball, containing at least that library and \"NAME-pkg.el\", which
+is generated."
+  :type '(choice (const package-build--build-package) function))
+
+(defcustom package-build-run-recipe-org-exports nil
+  "Whether to export the files listed in the `:org-exports' recipe slot.
+Note that Melpa leaves this disabled."
+  :type 'boolean)
+
+(defcustom package-build-run-recipe-shell-command nil
+  "Whether to run the shell command from the `:shell-command' recipe slot.
+Note that Melpa leaves this disabled."
+  :type 'boolean)
+
+(defcustom package-build-run-recipe-make-targets nil
+  "Whether to run the make targets from the `:make-targets' recipe slot.
+Note that Melpa leaves this disabled."
+  :type 'boolean)
 
 (defcustom package-build-timeout-executable "timeout"
   "Path to a GNU coreutils \"timeout\" command if available.
@@ -196,35 +215,29 @@ This must be a version which supports the \"-k\" option.
 On MacOS it is possible to install coreutils using Homebrew or
 similar, which will provide the GNU timeout program as
 \"gtimeout\"."
-  :group 'package-build
-  :type '(file :must-match t))
+  :type '(file :tag "Executable"))
 
-(defcustom package-build-timeout-secs nil
-  "Wait this many seconds for external processes to complete.
+(defcustom package-build-timeout nil
+  "Timeout if a process takes more seconds to complete.
 
-If an external process takes longer than specified here to
-complete, then it is terminated.  If nil, then no time limit is
-applied.  This setting requires
-`package-build-timeout-executable' to be set."
-  :group 'package-build
-  :type 'number)
+If an external process takes longer to complete, than this limit,
+specified in seconds, then it is terminated.  For no limit use nil.
+This setting requires `package-build-timeout-executable' to be set."
+  :type '(choice (natnum :tag "Seconds" number)
+                 (const  :tag "No timeout" nil)))
 
 (defcustom package-build-tar-executable "tar"
   "Path to a (preferably GNU) tar command.
 Certain package names (e.g., \"@\") may not work properly with a BSD tar.
 
-On MacOS it is possible to install coreutils using Homebrew or
-similar, which will provide the GNU timeout program as
+On MacOS it is possible to install gnu-tar using Homebrew or
+similar, which will provide the GNU tar program as
 \"gtar\"."
-  :group 'package-build
-  :type '(file :must-match t))
+  :type '(file :tag "Executable"))
 
 (defvar package-build--tar-type nil
   "Type of `package-build-tar-executable'.
 Can be `gnu' or `bsd'; nil means the type is not decided yet.")
-
-(define-obsolete-variable-alias 'package-build-write-melpa-badge-images
-  'package-build-badge-data "Package-Build 5.0.0")
 
 (defcustom package-build-badge-data nil
   "Text and color used in badge images, if any.
@@ -233,46 +246,68 @@ If nil (the default), then no badge images are generated,
 otherwise this has the form (NAME COLOR).  MELPA sets the value
 in its top-level Makefile, to different values, depending on the
 channel that is being build."
-  :group 'package-build
-  :type '(list (string :tag "Archive name") color))
+  :type '(choice (list (string :tag "Archive name") color)
+                 (const :tag "Do not create badges")))
 
 (defcustom package-build-version-regexp
-  "\\`[rRvV]?\\(?1:[0-9]+\\(\\.[0-9]+\\)*\\)\\'"
+  "\\`\\(?:\\|[vVrR]\\|\\(?:release\\|%p\\)[-/]v?\\)?\
+\\(?1:[0-9]+\\(\\.[0-9]+\\)*\\)\\'"
   "Regexp used to match valid version-strings.
 
-The first capture is used to extract the actual version string.
-Strings matched by that group must be valid according to
-`version-to-list', but the used regexp can be more strict.  The
-default value supports only releases but no pre-releases.  It
-also intentionally ignores cedrtain unfortunate version strings
+The first capture group is used to extract the actual version
+string.  Strings matched by that group must be valid according
+to `version-to-list', but the used regexp can be more strict.
+The default value supports only releases but no pre-releases.
+It also intentionally ignores certain unfortunate version strings
 such as \"1A\" or \".5\", and only supports \".\" as separator.
 
 The part before the first capture group should match prefixes
-commonly used in version tags.
+commonly used in version tags.  To support tags that contain
+the name of the package (e.g., \"foobar-0.1.3\"), the name of
+the package is substituted for \"%p\".
 
 Note that this variable can be overridden in a package's recipe,
 using the `:version-regexp' slot."
-  :group 'package-build
   :type 'string)
 
 (defcustom package-build-allowed-git-protocols '("https" "file" "ssh")
   "Protocols that can be used to fetch from upstream with git.
 By default insecure protocols, such as \"http\" or \"git\", are
 disallowed."
-  :group 'package-build
   :type '(repeat string))
 
 (defvar package-build-use-git-remote-hg nil
   "Whether to use `git-remote-hg' remote helper for mercurial repos.")
 
+(defvar package-build--use-sandbox (eq system-type 'gnu/linux)
+  "Whether to run untrusted code using the \"bubblewrap\" sandbox.
+\"bubblewrap\" is only available on Linux, where the sandbox is
+enabled by default, to avoid accidentally not using it.")
+
+(defvar package-build--sandbox-readonly-binds
+  '("/bin" "/lib" "/lib64" "/usr"    ;fhs
+    "/etc/alternatives" "/etc/emacs" ;+debian
+    "/gnu"))                         ;+guix
+
+(defvar package-build--sandbox-args
+  '("--unshare-all"
+    "--dev" "/dev"
+    "--proc" "/proc"
+    "--tmpfs" "/tmp"))
+
 (defvar package-build--inhibit-fetch nil
-  "Whether to inhibit fetching.  Useful for testing purposes.")
+  "Whether to inhibit fetching.
+If `strict', also inhibit the initial clone, and deleting and
+re-cloning an existing clone after the upstream has changed.")
 
 (defvar package-build--inhibit-checkout nil
-  "Whether to inhibit checkout.  Useful for testing purposes.")
+  "Whether to inhibit checkout.")
+
+(defvar package-build--inhibit-update nil
+  "Whether to inhibit updating metadata and packages.")
 
 (defvar package-build--inhibit-build nil
-  "Whether to inhibit building.  Useful for testing purposes.")
+  "Whether to inhibit building packages (while still update metadata).")
 
 ;;; Generic Utilities
 
@@ -282,6 +317,8 @@ Otherwise do nothing.  FORMAT-STRING and ARGS are as per that function."
   (when package-build-verbose
     (apply #'message format-string args)))
 
+(define-error 'package-build-error "Package build error")
+
 (defun package-build--error (package format-string &rest args)
   "Behave similar to `error' but with additional logging.
 Log the error to \"errors.log\" in `package-build-archive-dir'.
@@ -290,122 +327,200 @@ package.  PACKAGE identifies a package, it must be a package
 name, a `package-recipe' object or nil, if the command is not
 being run for a particular package."
   (declare (indent defun))
-  (let ((err (apply #'format-message format-string args)))
-    ;; That's a bit of an inconvenient interface...
-    (with-temp-buffer
-      (insert (format "%s  %-25s  %s\n"
-                      (format-time-string "%FT%T%z" nil t)
-                      (if (cl-typep package 'package-recipe)
-                          (oref package name)
-                        (or package "n/a"))
-                      err))
-      (unless (eq (char-before) ?\n)
-        (insert "\n"))
-      (goto-char (point-min))
-      (append-to-file
-       (point)
-       (1+ (line-end-position))
-       (expand-file-name "errors.log" package-build-archive-dir)))
-    (error "%s" err)))
+  (let ((message (apply #'format-message format-string args)))
+    (package-build--log package message)
+    (signal 'package-build-error (list message))))
+
+(defun package-build--log (package message)
+  (with-temp-buffer
+    (insert (format "%s  %-25s  %s\n"
+                    (format-time-string "%FT%T%z" nil t)
+                    (if (cl-typep package 'package-recipe)
+                        (oref package name)
+                      (or package "n/a"))
+                    message))
+    (let ((file (expand-file-name "errors.log" package-build-archive-dir))
+          (delay 0.1))
+      (while (and (< delay 5)
+                  (condition-case err
+                      (progn (append-to-file (point-min) (point-max) file) nil)
+                    (file-locked (setq delay (* 2 delay)) :retry)
+                    (t (message "LOGGING ERROR: %s" err) nil)))))))
+
+(defmacro package-build--static-if (condition then-form &rest else-forms)
+  (declare (indent 2)
+           (debug (sexp sexp &rest sexp)))
+  (if (eval condition lexical-binding)
+      then-form
+    (cons 'progn else-forms)))
+
+(defmacro package-build--log-errors (&rest body)
+  (declare (indent 0))
+  (package-build--static-if (fboundp 'handler-bind) ;Emacs >= 30.1
+      `(handler-bind
+           ((error (lambda (err)
+                     (unless (eq (car err) 'package-build-error)
+                       (package-build--log name err)))))
+         ,@body)
+    ;; When using Emacs < 30.1 we have to choose between
+    ;; 1. Logging a summary to errors.log
+    ;; `(condition-case err
+    ;;      (progn ,@body)
+    ;;    (package-build-error nil)
+    ;;    (error (package-build--log name err)))
+    ;; 2. Logging the (correct) backtrace to NAME.log and stdout.
+    `(progn ,@body)))
 
 ;;; Version Handling
 ;;;; Common
 
+(defun package-build--version-regexp (rcp)
+  "Return the version regexp for RCP."
+  (if-let* ((re (oref rcp version-regexp))
+            (re (format-spec re '((?v . "\\(?1:[0-9]+\\(\\.[0-9]+\\)*\\)")))))
+      (progn (unless (string-prefix-p "\\`" re) (setq re (concat "\\`" re)))
+             (unless (string-suffix-p "\\'" re) (setq re (concat re "\\'")))
+             re)
+    (format-spec package-build-version-regexp `((?p . ,(oref rcp name))))))
+
 (defun package-build--select-version (rcp)
   (pcase-let*
-      ((default-directory (package-build--working-tree rcp t))
-       (`(,commit ,time ,version)
+      ((default-directory (package-recipe--working-tree rcp))
+       (`(,commit ,time ,version ,revdesc)
         (cond
-         ((with-no-warnings package-build-get-version-function)
-          (display-warning 'package-build "\
-Variable `package-build-get-version-function' is obsolete.
-Instead set `package-build-release-version-functions'
-and/or `package-build-snapshot-version-functions', and
-set `package-build-stable' to control whether releases
-or snapshots are build.")
-          (with-no-warnings (funcall package-build-get-version-function rcp)))
-         (package-build-stable
-          (run-hook-with-args-until-success
-           'package-build-release-version-functions rcp))
-         ((run-hook-with-args-until-success
-           'package-build-snapshot-version-functions rcp)))))
+          (package-build-releases
+           (run-hook-with-args-until-success
+            'package-build-release-version-functions rcp))
+          ((run-hook-with-args-until-success
+            'package-build-snapshot-version-functions rcp)))))
     (if (not version)
         (funcall (if package-build-all-publishable #'error #'message)
                  "Cannot determine version for %s" (oref rcp name))
       (oset rcp commit commit)
       (oset rcp time time)
-      (oset rcp version version))))
+      (oset rcp version version)
+      (oset rcp revdesc revdesc))))
+
+(cl-defmethod package-build--head ((rcp package-git-recipe))
+  (with-slots (commit branch) rcp
+    (or commit
+        (and branch (concat "origin/" branch))
+        "origin/HEAD")))
+
+(cl-defmethod package-build--head ((rcp package-hg-recipe))
+  ;; This isn't really HEAD, but the complicated argument "hg log"
+  ;; apparently needs, to show a simple list of the relevant commits.
+  (with-slots (commit branch) rcp
+    (format "sort(ancestors(%s), -rev)"
+            (or commit
+                (format "max(branch(%s))"
+                        (or branch "default"))))))
 
 (cl-defmethod package-build--select-commit ((rcp package-git-recipe) rev exact)
-  (pcase-let*
-      ((`(,hash ,time)
-        (split-string
-         (car (apply #'process-lines
-                     "git" "log" "-n1" "--first-parent" "--no-show-signature"
-                     "--pretty=format:%H %cd" "--date=unix" rev
-                     (and (not exact)
-                          (cons "--" (package-build--spec-globs rcp)))))
-         " ")))
-    (list hash (string-to-number time))))
+  (if-let* ((commit
+             (car (apply #'process-lines
+                         "git" "log" "-n1" "--first-parent" "--no-show-signature"
+                         "--pretty=format:%H %cd" "--date=unix" rev
+                         (and (not exact)
+                              (cons "--" (package-build--spec-globs rcp)))))))
+      (pcase-let ((`(,hash ,time) (split-string commit " ")))
+        (list hash (string-to-number time)))
+    (package-build--error rcp
+      "No matching file(s) found in any reachable commit using %S files spec"
+      (or (oref rcp files) 'default))))
 
 (cl-defmethod package-build--select-commit ((rcp package-hg-recipe) rev exact)
-  (pcase-let*
-      ((`(,hash ,time ,_timezone)
-        (split-string
-         (car (apply #'process-lines
-                     ;; The "date" keyword uses UTC. The "hgdate" filter
-                     ;; returns two integers separated by a space; the
-                     ;; unix timestamp and the timezone offset.  We use
-                     ;; "hgdate" because that makes it easier to discard
-                     ;; the time zone offset, which doesn't interest us.
-                     "hg" "log" "--limit" "1"
-                     "--template" "{node} {date|hgdate}\n" "--rev" rev
-                     (and (not exact)
-                          (cons "--" (package-build--spec-globs rcp)))))
-         " ")))
-    (list hash (string-to-number time))))
+  (if-let* ((commit
+             (car (apply #'process-lines
+                         ;; The "date" keyword uses UTC. The "hgdate" filter
+                         ;; returns two integers separated by a space; the
+                         ;; unix timestamp and the timezone offset.  We use
+                         ;; "hgdate" because that makes it easier to discard
+                         ;; the time zone offset, which doesn't interest us.
+                         "hg" "log" "--limit" "1"
+                         "--template" "{node} {date|hgdate}\n" "--rev" rev
+                         (and (not exact)
+                              (cons "--" (package-build--spec-globs rcp)))))))
+      (pcase-let ((`(,hash ,time ,_timezone) (split-string commit " ")))
+        (list hash (string-to-number time)))
+    (package-build--error rcp
+      "No matching file(s) found in any reachable commit using %S files spec"
+      (or (oref rcp files) 'default))))
+
+(cl-defmethod package-build--revdesc ((_rcp package-git-recipe) rev &optional tag)
+  (if tag
+      (car (process-lines "git" "describe" "--always" "--long"
+                          "--abbrev=12" "--match" tag rev))
+    (car (process-lines "git" "rev-parse" "--short=12" rev))))
+
+(cl-defmethod package-build--revdesc ((_rcp package-hg-recipe) rev &optional tag)
+  ;; Cannot use "{shortest(node, minlength=12)}" because that results
+  ;; in "hg: parse error: can't use a key-value pair in this context".
+  (car (process-lines
+        "hg" "id" "--id" "--rev" rev "--template"
+        (if tag
+            (format "{latesttag('%s') %% '{tag}-{distance}-m{short(node)}'}\n"
+                    tag)
+          "{short(node)}\n"))))
+
+(defun package-build--version-separator (release)
+  (make-list (max 1 (- (1+ package-build-minimal-release-components)
+                       (length release)))
+             0))
+
+(defun package-build--release-placeholder ()
+  ;; Always use at least three zero components before the snapshot
+  ;; component, even if `package-build-minimal-release-components' asks
+  ;; for fewer.  Subtract one because the separator is added elsewhere.
+  (make-list (1- (max 3 package-build-minimal-release-components)) 0))
 
 ;;;; Tag
 
 (defun package-build-tag-version (rcp)
   "Determine version corresponding to largest version tag for RCP.
-Return (COMMIT-HASH COMMITTER-DATE VERSION-STRING)."
-  (let ((regexp (or (oref rcp version-regexp) package-build-version-regexp))
+Return (COMMIT-HASH COMMITTER-DATE VERSION-STRING REVDESC TAG) or nil."
+  (let ((regexp (package-build--version-regexp rcp))
+        (forced (oref rcp tag))
         (tag nil)
         (version '(0)))
     (dolist (n (package-build--list-tags rcp))
-      (let ((v (ignore-errors
-                 (version-to-list (and (string-match regexp n)
-                                       (match-string 1 n))))))
-        (when (and v (version-list-<= version v))
-          (if (cl-typep rcp 'package-git-recipe)
-              (setq tag (concat "refs/tags/" n))
-            (setq tag n))
-          (setq version v))))
+      (when-let* ((_ (or (not forced)
+                         (equal n forced)))
+                  (_ (string-match regexp n))
+                  (m (match-string 1 n))
+                  (v (ignore-errors (version-to-list m)))
+                  (_ (version-list-<= version v)))
+        (setq tag n)
+        (setq version v)))
     (and tag
-         (pcase-let ((`(,hash ,time) (package-build--select-commit rcp tag t)))
-           (list hash time (package-version-join version))))))
+         (pcase-let ((`(,hash ,time)
+                      (package-build--select-commit
+                       rcp (if (cl-typep rcp 'package-git-recipe)
+                               (concat "refs/tags/" tag)
+                             tag)
+                       t)))
+           (list hash time
+                 (package-version-join version)
+                 (package-build--revdesc rcp hash tag)
+                 tag)))))
 
 (cl-defmethod package-build--list-tags ((_rcp package-git-recipe))
   (process-lines "git" "tag" "--list"))
 
 (cl-defmethod package-build--list-tags ((_rcp package-hg-recipe))
-  (process-lines "hg" "tags" "--quiet"))
-
-(define-obsolete-function-alias 'package-build-get-tag-version
-  'package-build-tag-version "Package-Build 5.0.0")
+  (delete "tip" (process-lines "hg" "tags" "--quiet")))
 
 ;;;; Header
 
 (defun package-build-header-version (rcp)
-  "Return version specified in the header of the main library.
+  "Determine version specified in the header of the main library.
 
 Walk the history of the main library until a commit is found
 which changes the `Package-Version' or `Version' header in the
 main library to a version that qualifies as a release, ignoring
 any pre-releases.
 
-Return (COMMIT-HASH COMMITTER-DATE VERSION-STRING)."
+Return (COMMIT-HASH COMMITTER-DATE VERSION-STRING REVDESC) or nil."
   (and-let* ((lib (package-build--main-library rcp)))
     (with-temp-buffer
       (let (commit date version)
@@ -429,7 +544,8 @@ Return (COMMIT-HASH COMMITTER-DATE VERSION-STRING)."
         (and version
              (list commit
                    (string-to-number date)
-                   (package-version-join (version-to-list version))))))))
+                   (package-version-join (version-to-list version))
+                   (package-build--revdesc rcp commit)))))))
 
 (defun package-build--main-library (rcp)
   (package-build--match-library rcp))
@@ -438,9 +554,9 @@ Return (COMMIT-HASH COMMITTER-DATE VERSION-STRING)."
   (let ((libs (package-build--list-libraries rcp))
         (filename (or filename (concat (oref rcp name) ".el"))))
     (cond
-     ((car (member (concat "lisp/" filename) libs)))
-     ((car (member filename libs)))
-     ((cl-find filename libs :test #'equal :key #'file-name-nondirectory)))))
+      ((car (member (concat "lisp/" filename) libs)))
+      ((car (member filename libs)))
+      ((cl-find filename libs :test #'equal :key #'file-name-nondirectory)))))
 
 (cl-defmethod package-build--list-libraries ((_rcp package-git-recipe))
   (process-lines "git" "ls-files" "*.el"))
@@ -449,80 +565,56 @@ Return (COMMIT-HASH COMMITTER-DATE VERSION-STRING)."
   (process-lines "hg" "files" "--include" "**/*.el"))
 
 (cl-defmethod package-build--insert-version-header-log
-  ((_rcp package-git-recipe) lib)
+  ((rcp package-git-recipe) lib)
   (call-process "git" nil t nil
                 "log" "--first-parent" "--no-renames"
                 "--pretty=format:commit %H %cd" "--date=unix"
-                "-L" (format "/^;;* *\\(Package-\\)\\?Version:/,+1:%s" lib)))
+                "-L" (format "/^;;* *\\(Package-\\)\\?Version:/,+1:%s" lib)
+                (package-build--head rcp)))
 
 (cl-defmethod package-build--insert-version-header-log
-  ((_rcp package-hg-recipe) _lib)
+  ((rcp package-hg-recipe) lib)
   (call-process "hg" nil t nil
-                "log" "--first-parent"
-                "--template" "commit: {node} {date|hgdate}\n"
-                )) ; TODO What is the equivalent of Git's "-L"?
+                "log"
+                "--template" "commit {node} {date|hgdate}\n"
+                "--rev" (package-build--head rcp)
+                ;; Unlike Git's "-L" that prints the full diff for LIB,
+                ;; but that should be okay.
+                "-p" "--" lib))
 
-;;;; NAME-pkg
+;;;; Fallback
 
-(defun package-build-pkg-version (rcp)
-  "Return version specified in the \"NAME-pkg.el\" file.
-Return (COMMIT-HASH COMMITTER-DATE VERSION-STRING)."
-  (and-let* ((file (package-build--pkgfile rcp)))
-    (let ((regexp (or (oref rcp version-regexp) package-build-version-regexp))
-          commit date version)
-      (catch 'before-latest
-        (pcase-dolist (`(,c ,d) (package-build--pkgfile-commits rcp file))
-          (with-temp-buffer
-            (save-excursion
-              (package-build--insert-pkgfile rcp c file))
-            (when-let* ((n (ignore-errors (nth 2 (read (current-buffer)))))
-                        (v (ignore-errors
-                             (version-to-list
-                              (and (string-match regexp n)
-                                   ;; Use match-group 0, not 1, because in
-                                   ;; this file a version string without a
-                                   ;; prefix is expected.
-                                   (match-string 0 n))))))
-              (when (and version (not (equal v version)))
-                (throw 'before-latest nil))
-              (setq commit c)
-              (setq date d)
-              (setq version v)))))
-      (and version
-           (list commit
-                 (string-to-number date)
-                 (package-version-join version))))))
+(defun package-build-fallback-version (rcp)
+  "Determine version string in a \"0.0.0.SNAPSHOT\" format for RCP.
 
-(defun package-build--pkgfile (rcp)
-  (package-build--match-library rcp (concat (oref rcp name) "-pkg.el")))
+This function implements a fallback that can be used on the
+release channel, for packages that don't do releases.  It should
+be the last element of `package-build-release-version-functions',
+and at the same time `package-build-snapshot-version-functions'
+should contain only a `package-build-release+{*}-version' function.
 
-(cl-defmethod package-build--pkgfile-commits
-  ((_rcp package-git-recipe) file)
-  (mapcar (lambda (line) (split-string line " "))
-          (process-lines "git" "log" "--first-parent"
-                         "--pretty=format:%H %cd" "--date=unix"
-                         "--" file)))
+The result of such a configuration is that, for packages that
+don't do releases, the release and snapshot channels provide
+the same \"0.0.0.COUNT\" snapshot.  That way, all packages are
+available on the release channel, which makes that channel more
+attractive to users, which might encourage some maintainers to
+release more often, or if they have never done a release before,
+to finally get around to that initial release.  In other words,
+this might help overcome the release channel's chicken and egg
+problem.
 
-(cl-defmethod package-build--pkgfile-commits
-  ((_rcp package-hg-recipe) file)
-  (mapcar (lambda (line) (seq-take (split-string line " ") 2))
-          (process-lines "hg" "log"
-                         "--template" "{node} {date|hgdate}\n"
-                         "--" file)))
-
-(cl-defmethod package-build--insert-pkgfile
-  ((_rcp package-git-recipe) commit file)
-  (call-process "git" nil t nil "show" (concat commit ":" file)))
-
-(cl-defmethod package-build--insert-pkgfile
-  ((_rcp package-hg-recipe) commit file)
-  (call-process "hg" nil t nil "cat" "-r" commit file))
+Return (COMMIT-HASH COMMITTER-DATE VERSION-STRING REVDESC) or
+nil if `package-build-releases' is non-nil."
+  (and package-build-releases
+       (let ((package-build-release-version-functions nil))
+         (run-hook-with-args-until-success
+          'package-build-snapshot-version-functions rcp))))
 
 ;;;; Timestamp
 
 (defun package-build-timestamp-version (rcp)
   "Determine timestamp version corresponding to latest relevant commit for RCP.
-Return (COMMIT-HASH COMMITTER-DATE VERSION-STRING), where
+Return (COMMIT-HASH COMMITTER-DATE VERSION-STRING REVDESC).
 VERSION-STRING has the format \"%Y%m%d.%H%M\"."
   (pcase-let ((`(,hash ,time) (package-build--timestamp-version rcp)))
     (list hash time
@@ -530,14 +622,13 @@ VERSION-STRING has the format \"%Y%m%d.%H%M\"."
           ;; that is lost when stored in archive-contents.
           (concat (format-time-string "%Y%m%d." time t)
                   (format "%d" (string-to-number
-                                (format-time-string "%H%M" time t)))))))
+                                (format-time-string "%H%M" time t))))
+          (package-build--revdesc rcp hash))))
 
 (cl-defmethod package-build--timestamp-version ((rcp package-git-recipe))
   (pcase-let*
-      ((commit (oref rcp commit))
-       (branch (oref rcp branch))
-       (branch (and branch (concat "origin/" branch)))
-       (rev (or commit branch "origin/HEAD"))
+      (((eieio commit) rcp)
+       (rev (package-build--head rcp))
        (`(,rev-hash ,rev-time) (package-build--select-commit rcp rev commit))
        (`(,tag-hash ,tag-time) (package-build-tag-version rcp)))
     ;; If the latest commit that touches a relevant file is an ancestor of
@@ -555,117 +646,117 @@ VERSION-STRING has the format \"%Y%m%d.%H%M\"."
       (list rev-hash rev-time))))
 
 (cl-defmethod package-build--timestamp-version ((rcp package-hg-recipe))
-  (let* ((commit (oref rcp commit))
-         (branch (or (oref rcp branch) "default"))
-         (rev (format "sort(ancestors(%s), -rev)"
-                      (or commit (format "max(branch(%s))" branch)))))
-    (package-build--select-commit rcp rev nil)))
-
-(define-obsolete-function-alias 'package-build-get-snapshot-version
-  'package-build-snapshot-version "Package-Build 5.0.0")
+  ;; Someone who likes hg can volunteer to implement the merge-base logic.
+  (package-build--select-commit rcp (package-build--head rcp) nil))
 
 ;;;; Release+Timestamp
 
 (defun package-build-release+timestamp-version (rcp)
   "Determine version string in the \"RELEASE.0.TIMESTAMP\" format for RCP.
 
-*Experimental* This function is still subject to change.
+Use `package-build-release-version-functions' to determine RELEASE.
+TIMESTAMP is the COMMITTER-DATE for the identified last relevant
+commit, using the format \"%Y%m%d.%H%M\".
 
-Use `package-build-release-version-functions' to determine
-RELEASE.  TIMESTAMP is the COMMITTER-DATE for the identified
-last relevant commit, using the format \"%Y%m%d.%H%M\".
-
-Return (COMMIT-HASH COMMITTER-DATE VERSION-STRING)."
+Return (COMMIT-HASH COMMITTER-DATE VERSION-STRING REVDESC) or nil."
   (pcase-let*
       ((`(,scommit ,stime ,sversion) (package-build-timestamp-version rcp))
-       (`(,rcommit ,rtime ,rversion)
+       (`(,rcommit ,rtime ,rversion ,rrevdesc ,tag)
         (run-hook-with-args-until-success
          'package-build-release-version-functions rcp))
        (ahead (package-build--commit-count rcp scommit rcommit)))
     (cond
-     ((> ahead 0)
-      (list scommit stime
-            (package-version-join
-             (nconc (if rversion (version-to-list rversion) (list 0 0))
-                    (list 0)
-                    (version-to-list sversion)))))
-     (t
-      ;; The latest commit, which touched a relevant file, is either the
-      ;; latest release itself, or a commit before that.  Distribute the
-      ;; same commit/release as on the stable channel; as it would not
-      ;; make sense for the development channel to lag behind the latest
-      ;; release.
-      (list rcommit rtime (package-version-join rversion))))))
+      ((> ahead 0)
+       (list scommit stime
+             (let ((release (if rversion
+                                (version-to-list rversion)
+                              (package-build--release-placeholder))))
+               (package-version-join
+                (nconc release
+                       (package-build--version-separator release)
+                       (version-to-list sversion))))
+             (package-build--revdesc rcp scommit tag)))
+      (t
+       ;; The latest commit, which touched a relevant file, is either the
+       ;; latest release itself, or a commit before that.  Distribute the
+       ;; same commit/release as on the stable channel; as it would not
+       ;; make sense for the development channel to lag behind the latest
+       ;; release.
+       (list rcommit rtime rversion rrevdesc tag)))))
 
 ;;;; Release+Count
 
-(defun package-build-release+count-version (rcp &optional single-count)
+(defun package-build-release+count-version (rcp &optional modifier)
   "Determine version string in the \"RELEASE.0.COUNT\" format for RCP.
 
-*Experimental* This function is still subject to change.
+Use `package-build-release-version-functions' to determine RELEASE.
+COUNT is the number of commits since RELEASE until the last relevant
+commit.  If RELEASE is the same as for the last snapshot but COUNT is
+not larger than for that snapshot because history was rewritten, then
+use \"RELEASE.0.OLDCOUNT.NEWCOUNT\".
 
-Use `package-build-release-version-functions' to determine
-RELEASE.  COUNT is the number of commits since RELEASE until the
-last relevant commit.  If RELEASE is the same as for the last
-snapshot but COUNT is not larger than for that snapshot because
-history was rewritten, then use \"RELEASE.0.OLDCOUNT.NEWCOUNT\".
+Prefer this function over `package-build-release+onecount-version'.
+Both functions usually use just one COUNT, but this function has the
+advantage that it handles rewritten history.
 
-Return (COMMIT-HASH COMMITTER-DATE VERSION-STRING).
+Return (COMMIT-HASH COMMITTER-DATE VERSION-STRING REVDESC) or nil.
 \n(fn RCP)"
   (pcase-let*
-      ;; Get the commit but ignore the associated timestamp.
-      ((`(,scommit ,stime ,_) (package-build-timestamp-version rcp))
-       (`(,rcommit ,rtime ,version)
+      ((`(,scommit ,stime ,sversion) (package-build-timestamp-version rcp))
+       (`(,rcommit ,rtime ,rversion ,rrevdesc ,tag)
         (run-hook-with-args-until-success
          'package-build-release-version-functions rcp))
-       (version (and rcommit (version-to-list version)))
+       (version (and rcommit (version-to-list rversion)))
        (merge-base (and rcommit
                         (package-build--merge-base rcp scommit rcommit)))
        (ahead (package-build--commit-count rcp scommit rcommit)))
     (cond
-     ((or (when (not rcommit)
-            ;; No appropriate release detected.
-            (setq version (list 0 0))
-            t)
-          (when (not merge-base)
-            ;; As a result of butchered history rewriting, version tags
-            ;; share no history at all with what is currently reachable
-            ;; from the tip.  Completely ignore these unreachable tags and
-            ;; behave as if no version tags existed at all.  Unfortunately
-            ;; that means that users, who have installed a snapshot based
-            ;; on a now abandoned tag, are stuck on that snapshot until
-            ;; upstream creates a new version tag.
-            (setq version (list 0 0))
-            t)
-          ;; Snapshot commit is newer than latest release (or there is no
-          ;; release).
-          (> ahead 0))
-      (list scommit stime
-            (package-version-join
-             (append version
-                     (list 0)
-                     ;; (This argument *could* be used by a wrapper.)
-                     (if single-count
-                         ahead ; Pretend time-travel doesn't happen.
-                       (package-build--ensure-count-increase
-                        rcp (copy-sequence version) ahead))))))
-     (t
-      ;; The latest commit, which touched a relevant file, is either the
-      ;; latest release itself, or a commit before that.  Distribute the
-      ;; same commit/release as on the stable channel; as it would not
-      ;; make sense for the development channel to lag behind the latest
-      ;; release.
-      (list rcommit rtime (package-version-join version))))))
+      ((or (when (not rcommit)
+             ;; No appropriate release detected.
+             (setq version (package-build--release-placeholder))
+             t)
+           (when (not merge-base)
+             ;; As a result of butchered history rewriting, version tags
+             ;; share no history at all with what is currently reachable
+             ;; from the tip.  Completely ignore these unreachable tags and
+             ;; behave as if no version tags existed at all.  Unfortunately
+             ;; that means that users, who have installed a snapshot based
+             ;; on a now abandoned tag, are stuck on that snapshot until
+             ;; upstream creates a new version tag.
+             (setq version (package-build--release-placeholder))
+             t)
+           ;; Snapshot commit is newer than latest release (or there is no
+           ;; release).
+           (> ahead 0))
+       (list scommit stime
+             (package-version-join
+              (append version
+                      (package-build--version-separator version)
+                      (and (eq modifier 'with-date)
+                           (list (car (version-to-list sversion))))
+                      (if (memq modifier '(one-count with-date))
+                          (list ahead) ; Pretend time-travel doesn't happen.
+                        (package-build--adjust-commit-count
+                         rcp scommit (copy-sequence version) ahead))))
+             (package-build--revdesc rcp scommit tag)))
+      (t
+       ;; The latest commit, which touched a relevant file, is either the
+       ;; latest release itself, or a commit before that.  Distribute the
+       ;; same commit/release as on the stable channel; as it would not
+       ;; make sense for the development channel to lag behind the latest
+       ;; release.
+       (list rcommit rtime (package-version-join version) rrevdesc tag)))))
 
-(defun package-build--ensure-count-increase (rcp version ahead)
-  (if-let ((previous (cdr (assq (intern (oref rcp name))
-                                (package-build-archive-alist)))))
+(defun package-build--adjust-commit-count (rcp commit version ahead)
+  (if-let* ((previous (cdr (assq (intern (oref rcp name))
+                                 (package-build-archive-alist)))))
       ;; Because upstream may have rewritten history, we cannot be certain
       ;; that appending the new count of commits would result in a version
       ;; string that is greater than the version string used for the
       ;; previous snapshot.
       (let ((count (list ahead))
             (pversion (aref previous 0))
+            (pcommit (alist-get :commit (aref previous 4)))
             (pcount nil))
         (when (and
                ;; If there is no zero part, then we know that the previous
@@ -688,31 +779,37 @@ Return (COMMIT-HASH COMMITTER-DATE VERSION-STRING).
               (cl-incf i))
             (setq pcount (cdr pversion))
             (setq pversion (nreverse tagged)))
-          ;; Determine whether we can reset the count or increase it, or
+          ;; Determine whether we can reset or increase the count, or
           ;; whether we have to preserve the old count due to rewritten
           ;; history in order to ensure that the new snapshot version is
           ;; greater than the previous snapshot.
+          ;;
           ;; If the previous and current snapshot commits do not follow
           ;; the same tag, then their respective counts of commits since
           ;; their respective tag have no relation to each other and we
           ;; can simply reset the count, determined above.
           (when (equal version pversion)
-            ;; If the new count is smaller than the old, then we keep the
-            ;; old count and append the new count as a separate version
-            ;; part.
-            ;;
-            ;; We may have had to do that for previous snapshots, possibly
-            ;; even for multiple consecutive snapshots.  Beginning at the
-            ;; end, scrape of all counts that are smaller than the current
-            ;; count, but leave the others intact.
-            (setq pcount (nreverse pcount))
-            (while (and pcount (> ahead (car pcount)))
-              (pop pcount))
-            (when pcount
-              ;; This snapshot is based on the same tag as the previous
-              ;; snapshot and, due to history rewriting, the count did
-              ;; not increase.
-              (setq count (nreverse (cons (car count) pcount))))))
+            (if (equal commit pcommit)
+                ;; If we are building the same commit as last time (and
+                ;; no new tag appeared), then we use the same count as
+                ;; last time.
+                (setq count pcount)
+              ;; If the new count is not larger than the old, then we
+              ;; keep the old count and append the new count.
+              ;;
+              ;; We may have had to do that for previous snapshots,
+              ;; possibly even for multiple consecutive snapshots.
+              ;; Beginning at the end, scrape off all counts that are
+              ;; smaller than the current count, but leave the others
+              ;; intact.
+              (setq pcount (nreverse pcount))
+              (while (and pcount (> ahead (car pcount)))
+                (pop pcount))
+              (when pcount
+                ;; This snapshot is based on the same tag as the previous
+                ;; snapshot and, due to history rewriting, the count did
+                ;; not increase.
+                (setq count (nreverse (cons (car count) pcount)))))))
         count)
     (list ahead)))
 
@@ -735,36 +832,40 @@ Return (COMMIT-HASH COMMITTER-DATE VERSION-STRING).
                              (format "only(%s, %s)" rev since)
                            (format "ancestors(%s)" rev)))))
 
-;;;; Fallback-Count
+;;;; Release+Onecount
 
-(defun package-build-fallback-count-version (rcp)
-  "Determine version string in the \"0.0.0.COUNT\" format for RCP.
+(defun package-build-release+onecount-version (rcp)
+  "Determine version string in the \"RELEASE.0.COUNT\" format for RCP.
 
-*Experimental* This function is still subject to change.
+Use `package-build-release-version-functions' to determine RELEASE.
+COUNT is the number of commits since RELEASE until the last relevant
+commit.
 
-This function implements a fallback that can be used on the
-release channel, for packages that don't do releases.  It should
-be the last element of `package-build-release-version-functions',
-and at the same time `package-build-snapshot-version-functions'
-should contain only `package-build-release+count-version'.
+Prefer `package-build-release+count-version' over this function.
+Both functions usually use just one COUNT, but this function has
+the disadvantage that it does not handle rewritten history.
 
-The result of such a configuration is that, for packages that
-don't do releases, the release and snapshot channels provide
-the same \"0.0.0.COUNT\" snapshot.  That way, all packages are
-available on the release channel, which makes that channel more
-attractive to users, which might encourage some maintainers to
-release more often, or if they have never done a release before,
-to finally get around to that initial release.  In other words,
-this might help overcome the release channel's chicken and egg
-problem."
-  (let ((package-build-release-version-functions nil))
-    (package-build-release+count-version rcp)))
+Return (COMMIT-HASH COMMITTER-DATE VERSION-STRING REVDESC) or nil."
+  (package-build-release+count-version rcp 'one-count))
+
+;;;; Release+Date+Count
+
+(defun package-build-release+date+count-version (rcp)
+  "Determine version string in the \"RELEASE.0.DATE.COUNT\" format for RCP.
+
+Use `package-build-release-version-functions' to determine RELEASE.
+DATE is the COMMITTER-DATE for the identified last relevant commit,
+using the format \"%Y%m%d\".  COUNT is the number of commits since
+RELEASE until the last relevant commit.
+
+Return (COMMIT-HASH COMMITTER-DATE VERSION-STRING REVDESC) or nil."
+  (package-build-release+count-version rcp 'with-date))
 
 ;;; Call Process
 
 (defun package-build--call-process (package command &rest args)
   "For PACKAGE, run COMMAND with ARGS in `default-directory'.
-We use this to wrap commands is proper environment settings and
+We use this to wrap commands in proper environment settings and
 with a timeout so that no command can block the build process,
 and so we can properly log errors.  PACKAGE must be the name of
 a package, a `package-recipe' object or nil, and is only used
@@ -777,12 +878,12 @@ for logging purposes."
                  (`(,command . ,args)
                   (nconc (and (not (eq system-type 'windows-nt))
                               (list "env" "LC_ALL=C"))
-                         (if (and package-build-timeout-secs
+                         (if (and package-build-timeout
                                   package-build-timeout-executable)
                              (nconc (list package-build-timeout-executable
                                           "-k" "60"
                                           (number-to-string
-                                           package-build-timeout-secs)
+                                           package-build-timeout)
                                           command)
                                     args)
                            (cons command args))))
@@ -802,68 +903,82 @@ for logging purposes."
           (message "%s" (buffer-string))
           (package-build--error package "%s" summary))))))
 
-(defun package-build--run-process (command &rest args)
-  "Like `package-build--call-process', but lacks the PACKAGE argument."
-  (apply #'package-build--call-process nil command args))
-(make-obsolete 'package-build--run-process 'package-build--call-process "5.0.0")
-
-;;; Worktree
-
-(defun package-build--working-tree (rcp &optional early)
-  (if early
-      (funcall package-build-early-worktree-function rcp)
-    (funcall package-build-worktree-function rcp)))
+(defun package-build--call-sandboxed (package command &rest args)
+  "Like `package-build--call-process' but maybe use a sandbox.
+Use a sandbox if `package-build--use-sandbox' is non-nil."
+  (cond
+    (package-build--use-sandbox
+     (let* ((rcp (if (cl-typep package 'package-recipe)
+                     package
+                   (package-recipe-lookup package)))
+            (dir (package-recipe--working-tree rcp)))
+       (unless (file-in-directory-p default-directory dir)
+         (package-build--error rcp "Attempt to use sandbox outside of %s" dir)))
+     (apply #'package-build--call-process package "bwrap"
+            `(,@package-build--sandbox-args
+              ,@(list "--bind" default-directory default-directory)
+              ,@(mapcan (lambda (dir)
+                          (setq dir (expand-file-name dir))
+                          (and (file-exists-p dir)
+                               (list "--ro-bind" dir dir)))
+                        (append package-build--sandbox-readonly-binds
+                                (list ".git" ".hg")))
+              ,command ,@args)))
+    ((apply #'package-build--call-process package command args))))
 
 ;;; Fetch
 
 (cl-defmethod package-build--fetch ((rcp package-git-recipe))
-  (let ((dir (package-build--working-tree rcp t))
-        (url (package-recipe--upstream-url rcp))
+  (let ((dir (package-recipe--working-tree rcp))
+        (url (oref rcp url))
         (protocol (package-recipe--upstream-protocol rcp)))
-    (unless (member protocol package-build-allowed-git-protocols)
-      (package-build--error rcp
-        "Fetching using the %s protocol is not allowed" protocol))
     (cond
-     ((and (file-exists-p (expand-file-name ".git" dir))
-           (let ((default-directory dir))
-             (string= (car (process-lines "git" "config" "remote.origin.url"))
-                      url)))
-      (unless package-build--inhibit-fetch
-        (let ((default-directory dir))
-          (package-build--message "Updating %s" dir)
-          (package-build--call-process rcp "git" "fetch" "-f" "--tags" "origin")
-          ;; We might later checkout "origin/HEAD". Sadly "git fetch"
-          ;; cannot be told to keep it up-to-date, so we have to make
-          ;; a second request.
-          (package-build--call-process
-           rcp "git" "remote" "set-head" "origin" "--auto"))))
-     (t
-      (when (file-exists-p dir)
-        (delete-directory dir t))
-      (package-build--message "Cloning %s to %s" url dir)
-      (make-directory package-build-working-dir t)
-      (let ((default-directory package-build-working-dir))
-        (package-build--call-process rcp "git" "clone" url dir))))))
+      ((eq package-build--inhibit-fetch 'strict))
+      ((not (member protocol package-build-allowed-git-protocols))
+       (package-build--error rcp
+         "Fetching using the %s protocol is not allowed" protocol))
+      ((and (file-exists-p (expand-file-name ".git" dir))
+            (let ((default-directory dir))
+              (string= (car (process-lines "git" "config" "remote.origin.url"))
+                       url)))
+       (unless package-build--inhibit-fetch
+         (let ((default-directory dir))
+           (package-build--message "Updating %s" dir)
+           (package-build--call-process
+            rcp "git" "fetch" "-f" "--tags" "--prune" "--prune-tags" "origin")
+           ;; We might later checkout "origin/HEAD". Sadly "git fetch"
+           ;; cannot be told to keep it up-to-date, so we have to make
+           ;; a second request.
+           (package-build--call-process
+            rcp "git" "remote" "set-head" "origin" "--auto"))))
+      (t
+       (when (file-exists-p dir)
+         (delete-directory dir t))
+       (package-build--message "Cloning %s" url)
+       (make-directory package-build-working-dir t)
+       (let ((default-directory package-build-working-dir))
+         (package-build--call-process rcp "git" "clone" url dir))))))
 
 (cl-defmethod package-build--fetch ((rcp package-hg-recipe))
-  (let ((dir (package-build--working-tree rcp t))
-        (url (package-recipe--upstream-url rcp)))
+  (let ((dir (package-recipe--working-tree rcp))
+        (url (oref rcp url)))
     (cond
-     ((and (file-exists-p (expand-file-name ".hg" dir))
-           (let ((default-directory dir))
-             (string= (car (process-lines "hg" "paths" "default")) url)))
-      (unless package-build--inhibit-fetch
-        (let ((default-directory dir))
-          (package-build--message "Updating %s" dir)
-          (package-build--call-process rcp "hg" "pull")
-          (package-build--call-process rcp "hg" "update"))))
-     (t
-      (when (file-exists-p dir)
-        (delete-directory dir t))
-      (package-build--message "Cloning %s to %s" url dir)
-      (make-directory package-build-working-dir t)
-      (let ((default-directory package-build-working-dir))
-        (package-build--call-process rcp "hg" "clone" url dir))))))
+      ((eq package-build--inhibit-fetch 'strict))
+      ((and (file-exists-p (expand-file-name ".hg" dir))
+            (let ((default-directory dir))
+              (string= (car (process-lines "hg" "paths" "default")) url)))
+       (unless package-build--inhibit-fetch
+         (let ((default-directory dir))
+           (package-build--message "Updating %s" dir)
+           (package-build--call-process rcp "hg" "pull")
+           (package-build--call-process rcp "hg" "update"))))
+      (t
+       (when (file-exists-p dir)
+         (delete-directory dir t))
+       (package-build--message "Cloning %s" url)
+       (make-directory package-build-working-dir t)
+       (let ((default-directory package-build-working-dir))
+         (package-build--call-process rcp "hg" "clone" url dir))))))
 
 ;;; Checkout
 
@@ -881,30 +996,68 @@ for logging purposes."
 
 ;;; Generate Files
 
-(defun package-build--write-pkg-file (desc dir)
-  (let ((name (package-desc-name desc)))
+(defvar package-build--extras
+  '((:url webpage)
+    (:commit commit)
+    (:revdesc revdesc)
+    (:keywords keywords)
+    (:authors authors)
+    (:maintainers maintainers)))
+
+(defun package-build--write-archive-entry (rcp)
+  (with-slots (name version dependencies summary) rcp
+    (with-temp-file (expand-file-name (format "%s-%s.entry" name version)
+                                      package-build-archive-dir)
+      (set-buffer-file-coding-system 'utf-8)
+      (pp (cons (intern name)
+                (vector (version-to-list version)
+                        (mapcar (pcase-lambda (`(,sym ,val))
+                                  (list sym (version-to-list val)))
+                                dependencies)
+                        summary
+                        (if (oref rcp tarballp) 'tar 'single)
+                        (nconc (mapcan (pcase-lambda (`(,key ,slot))
+                                         (and-let* ((val (eieio-oref rcp slot)))
+                                           (list (cons key val))))
+                                       package-build--extras)
+                               (and-let* ((v (oref rcp maintainers)))
+                                 (list (cons :maintainer (car v)))))))
+          (current-buffer)))))
+
+(defun package-build--write-pkg-file (rcp dir)
+  (pcase-let (((eieio name version summary dependencies) rcp))
     (with-temp-file (expand-file-name (format "%s-pkg.el" name) dir)
-      (pp `(define-package ,(symbol-name name)
-             ,(package-version-join (package-desc-version desc))
-             ,(package-desc-summary desc)
-             ',(mapcar (pcase-lambda (`(,pkg ,ver))
-                         (list pkg (package-version-join ver)))
-                       (package-desc-reqs desc))
-             ,@(cl-mapcan (pcase-lambda (`(,key . ,val))
-                            (when (or (symbolp val) (listp val))
-                              ;; We must quote lists and symbols,
-                              ;; because Emacs 24.3 and earlier evaluate
-                              ;; the package information, which would
-                              ;; break for unquoted symbols or lists.
-                              ;; While this library does not support
-                              ;; such old Emacsen, the packages that
-                              ;; we produce should remain compatible.
-                              (setq val (list 'quote val)))
-                            (list key val))
-                          (package-desc-extras desc)))
-          (current-buffer))
-      (princ ";; Local Variables:\n;; no-byte-compile: t\n;; End:\n"
-             (current-buffer)))))
+      (set-buffer-file-coding-system 'utf-8)
+      (insert ";; -*- no-byte-compile: t; lexical-binding: nil -*-\n")
+      (insert (format "(define-package \"%s\" \"%s\"\n" name version))
+      (insert (format "  %s\n" (prin1-to-string (concat summary "."))))
+      (if dependencies
+          (let ((format (format "(%%-%ds \"%%s\")"
+                                (apply #'max 0
+                                       (mapcar
+                                        (lambda (d) (length (symbol-name (car d))))
+                                        dependencies)))))
+            (insert "  '("
+                    (mapconcat (pcase-lambda (`(,pkg ,ver))
+                                 (format format pkg ver))
+                               dependencies "\n    ")
+                    ")\n"))
+        (insert "  ()\n"))
+      (pcase-dolist (`(,key ,slot) package-build--extras)
+        (let ((val (eieio-oref rcp slot)))
+          (cond
+            ((not val))
+            ((memq key '(:authors :maintainers))
+             (let ((sep (concat
+                         "\n"
+                         (make-string (+ 5 (length (symbol-name key))) ?\s))))
+               (insert (format "  %s '(" key)
+                       (mapconcat #'prin1-to-string val sep)
+                       ")\n")))
+            ((insert (format "  %s %s\n" key
+                             (prin1-to-string (macroexp-quote val))))))))
+      (delete-char -1)
+      (insert ")\n"))))
 
 (defun package-build--tar-type ()
   "Return `bsd' or `gnu' depending on type of Tar executable.
@@ -922,21 +1075,25 @@ Tests and sets variable `package-build--tar-type' if not already set."
   "Create a tar file containing the package version specified by RCP.
 DIRECTORY is a temporary directory that contains the directory
 that is put in the tarball."
-  (let* ((name (oref rcp name))
-         (version (oref rcp version))
-         (time (oref rcp time))
-         (tar (expand-file-name (concat name "-" version ".tar")
-                                package-build-archive-dir))
-         (dir (concat name "-" version)))
+  (pcase-let* (((eieio name version time) rcp)
+               (tar (expand-file-name (concat name "-" version ".tar")
+                                      package-build-archive-dir))
+               (dir (concat name "-" version)))
     (when (and (eq system-type 'windows-nt)
                (eq (package-build--tar-type) 'gnu))
       (setq tar (replace-regexp-in-string "^\\([a-z]\\):" "/\\1" tar)))
-    (let ((default-directory directory))
+    (let ((default-directory directory)
+          (process-environment process-environment))
+      (when (eq system-type 'darwin)
+        ;; Files whose name begin with ._ are added to tarballs
+        ;; by default, but at least we can turn that off.  See
+        ;; also https://superuser.com/a/260264.
+        (setenv "COPYFILE_DISABLE" "true"))
       (process-file
        package-build-tar-executable nil
        (get-buffer-create "*package-build-checkout*") nil
        "-cf" tar dir
-       ;; Arguments that are need to strip metadata that
+       ;; Arguments that are needed to strip metadata that
        ;; prevent a reproducible tarball as described at
        ;; https://reproducible-builds.org/docs/archives.
        "--sort=name"
@@ -959,21 +1116,7 @@ that is put in the tarball."
                  (and (file-exists-p file)
                       (lm-commentary file)))))
     (with-temp-buffer
-      (if (>= emacs-major-version 28)
-          (insert commentary)
-        ;; Taken from 28.0's `lm-commentary'.
-        (insert
-         (replace-regexp-in-string       ; Get rid of...
-          "[[:blank:]]*$" ""             ; trailing white-space
-          (replace-regexp-in-string
-           (format "%s\\|%s\\|%s"
-                   ;; commentary header
-                   (concat "^;;;[[:blank:]]*\\("
-                           lm-commentary-header
-                           "\\):[[:blank:]\n]*")
-                   "^;;[[:blank:]]?"     ; double semicolon prefix
-                   "[[:blank:]\n]*\\'")  ; trailing new-lines
-           "" commentary))))
+      (insert commentary)
       (unless (or (bobp) (= (char-before) ?\n))
         (insert ?\n))
       ;; We write the file even if it is empty, which is perhaps
@@ -985,206 +1128,163 @@ that is put in the tarball."
 
 (defun package-build--generate-info-files (rcp files target-dir)
   "Create an info file for each texinfo file listed in FILES.
+
 Also create the info dir file.  Remove each original texinfo
 file.  The source and destination file paths are expanded in
-`default-directory' and TARGET-DIR respectively."
-  (pcase-dolist (`(,src . ,tmp) files)
-    (let ((extension (file-name-extension tmp)))
-      (when (member extension '("info" "texi" "texinfo"))
-        (let* ((src (expand-file-name src))
-               (tmp (expand-file-name tmp target-dir))
-               (texi src)
-               (info tmp))
-          (when (member extension '("texi" "texinfo"))
-            (delete-file tmp)
-            (setq info (concat (file-name-sans-extension tmp) ".info"))
-            (unless (file-exists-p info)
-              (package-build--message "Generating %s" info)
-              ;; If the info file is located in a subdirectory
-              ;; and contains relative includes, then it is
-              ;; necessary to run makeinfo in the subdirectory.
-              (with-demoted-errors "Error: %S"
-                (let ((default-directory (file-name-directory texi)))
-                  (package-build--call-process
-                   rcp "makeinfo" "--no-split" texi "-o" info)))))
+`default-directory' and TARGET-DIR respectively.
+
+If an org file appears in FILES and in RCP's `org-exports' slot
+as well, then export it to texinfo and then the result to info.
+If the org file sets `export_file_name', then the corresponding
+entry in `org-exports' must have the form (ORG TEXI), where TEXI
+is the same as the value of `export_file_name'."
+  (pcase-dolist (`(,src . ,_) files)
+    (let* ((ext  (file-name-extension src))
+           (orgs (oref rcp org-exports))
+           (org  (and (equal ext "org")
+                      package-build-run-recipe-org-exports
+                      (or (member src orgs) (assoc src orgs))
+                      src))
+           (texi (and (member ext '("texi" "texinfo")) src))
+           (info (and (equal ext "info")
+                      (file-name-nondirectory src))))
+      (when org
+        (let ((default-directory (file-name-directory (expand-file-name org)))
+              (next (or (cadr (assoc src orgs))
+                        (file-name-with-extension org ".texi")))
+              (org (file-name-nondirectory org)))
+          (delete-file (expand-file-name org target-dir))
+          (package-build--message "Generating %s" (file-name-nondirectory next))
           (with-demoted-errors "Error: %S"
-            (let ((default-directory target-dir))
-              (package-build--call-process
-               rcp "install-info" "--dir=dir" info))))))))
+            (package-build--call-sandboxed
+             rcp "emacs" "-Q" "--batch" "-l" "ox-texinfo"
+             org "--funcall" "org-texinfo-export-to-texinfo")
+            (setq texi next))))
+      (when texi
+        (let* ((default-directory (file-name-directory (expand-file-name texi)))
+               (texi (file-name-nondirectory texi))
+               (next (file-name-with-extension texi ".info")))
+          (delete-file (expand-file-name texi target-dir))
+          (package-build--message "Generating %s" next)
+          (setq next (expand-file-name next target-dir))
+          (with-demoted-errors "Error: %S"
+            (package-build--call-process
+             rcp "makeinfo" "--no-split" texi "-o" next)
+            (setq info next))))
+      (when info
+        (let ((default-directory target-dir))
+          (with-demoted-errors "Error: %S"
+            (package-build--call-process
+             rcp "install-info" "--dir=dir" info)))))))
 
-;;; Patch Libraries
+(defun package-build--set-version-headers (rcp file-or-dir)
+  (pcase-let (((eieio name version revdesc) rcp)
+              (single (file-regular-p file-or-dir)))
+    (dolist (file (if single
+                      (list file-or-dir)
+                    (directory-files file-or-dir t "\\.el\\'")))
+      (with-temp-buffer
+        (insert-file-contents file)
+        (let ((end (lm-code-start))
+              (pos nil))
+          (dolist (header '("Package-Version" "Version" "Package-Revision"))
+            (goto-char (point-min))
+            (when (re-search-forward (format "^;;+ +%s:.+" header) end t)
+              (unless pos
+                (setq pos (copy-marker (match-beginning 0))))
+              (delete-region (match-beginning 0) (1+ (line-end-position)))))
+          (when (or single
+                    (equal (file-name-nondirectory file) (concat name ".el")))
+            (unless pos
+              (cl-dolist (header '("Package-Requires" "SPDX-License-Identifier"
+                                   "License" "URL" "Homepage" "Keywords"))
+                (goto-char (point-min))
+                (when (re-search-forward (format "^;;+ +%s:.+" header) end t)
+                  (setq pos (copy-marker (match-beginning 0)))
+                  (cl-return-from nil))))
+            (unless pos
+              (cl-dolist (header '("Commentary" "Code"))
+                (goto-char (point-min))
+                (when (re-search-forward (format "^;;; %s:$" header) end t)
+                  (goto-char (match-beginning 0))
+                  (insert "\n")
+                  (setq pos (copy-marker (match-beginning 0)))
+                  (cl-return-from nil))))
+            (when pos
+              (goto-char pos)
+              (insert (format ";; Package-Version: %s\n" version))
+              (insert (format ";; Package-Revision: %s\n" revdesc))))
+          (when (and single
+                     (not (search-forward (format ";;; %s.el ends here" name))))
+            (goto-char (point-max))
+            (insert (format "\n;;; %s.el ends here\n" name)))
+          (write-region nil nil file))))))
 
-(defun package-build--update-or-insert-header (name value)
-  "Ensure current buffer has NAME header with the given VALUE.
-Any existing header will be preserved and given the \"X-Original-\" prefix.
-If VALUE is nil, the new header will not be inserted, but any original will
-still be renamed."
-  (goto-char (point-min))
-  (cond
-   ((let ((case-fold-search t))
-      (re-search-forward (format "^;+* *%s *: *" (regexp-quote name)) nil t))
-    (move-beginning-of-line nil)
-    (search-forward "V" nil t)
-    (backward-char)
-    (insert "X-Original-")
-    (move-beginning-of-line nil))
-   (t
-    ;; Put the new header in a sensible place if we can.
-    (re-search-forward
-     "^;+* *\\(Version\\|Package-Requires\\|Keywords\\|URL\\) *:" nil t)
-    (forward-line)))
-  (insert (format ";; %s: %s\n" name value)))
+;;; Extract Metadata
 
-(defun package-build--ensure-ends-here-line (file)
-  "Add the \"FILE ends here\" trailing line if it is missing."
-  (save-excursion
-    (goto-char (point-min))
-    (let ((trailer (format ";;; %s ends here" (file-name-nondirectory file))))
-      (unless (re-search-forward (format "^%s" (regexp-quote trailer)) nil t)
-        (goto-char (point-max))
-        (insert ?\n trailer ?\n)))))
+(defconst package-build--http-regexp
+  (concat
+   "\\`\\(http\\)://"
+   (regexp-opt (list "github.com" "gitlab.com" "codeberg.org" "git.sr.ht"))))
 
-;;; Package Structs
-
-(defun package-build--desc-from-library (rcp files &optional kind)
-  "Return the package description for RCP.
-
-This function is used for all packages that consist of a single
-file and those packages that consist of multiple files but lack
-a file named \"NAME-pkg.el\" or \"NAME-pkg.el\".
-
-The returned value is a `package-desc' struct (which see).
-The values of the `name' and `version' slots are taken from RCP
-itself.  The value of `kind' is taken from the KIND argument,
-which defaults to `single'; the other valid value being `tar'.
-
-Other information is taken from the file named \"NAME-pkg.el\",
-which should appear in FILES.  As a fallback, \"NAME-pkg.el.in\"
-is also tried.  If neither file exists, then return nil.  If a
-value is not specified in the used file, then fall back to the
-value specified in the file \"NAME.el\"."
+(defun package-build--extract-from-library (rcp files)
+  "Store information from the main-library from FILES in RCP."
   (let* ((name (oref rcp name))
-         (version (oref rcp version))
-         (commit (oref rcp commit))
          (file (concat name ".el"))
-         (file (or (car (rassoc file files)) file))
-         (maintainers nil))
-    (and (file-exists-p file)
-         (with-temp-buffer
-           (insert-file-contents file)
-           (setq maintainers
-                 (if (fboundp 'lm-maintainers)
-                     (lm-maintainers)
-                   (with-no-warnings
-                     (and-let* ((maintainer (lm-maintainer)))
-                       (list maintainer)))))
-           (package-desc-from-define
-            name version
-            (or (save-excursion
-                  (goto-char (point-min))
-                  (and (re-search-forward "\
+         (file (or (car (rassoc file files)) file)))
+    (when (file-exists-p file)
+      (with-temp-buffer
+        (insert-file-contents file)
+        (oset rcp summary
+              (package-build--normalize-summary
+               (save-excursion
+                 (goto-char (point-min))
+                 (and (re-search-forward "\
 ^;;; [^ ]*\\.el ---[ \t]*\\(.*?\\)[ \t]*\\(-\\*-.*-\\*-[ \t]*\\)?$" nil t)
-                       (match-string-no-properties 1)))
-                "No description available.")
-            (cond
-             ((fboundp 'lm-package-requires)
-              (lm-package-requires))
-             ((fboundp 'package--prepare-dependencies)
-              (and-let* ((require-lines
-                          (lm-header-multiline "package-requires")))
-                (package--prepare-dependencies
-                 (package-read-from-string
-                  (string-join require-lines " "))))))
-            ;; `:kind' and `:archive' are handled separately.
-            :kind       (or kind 'single)
-            ;; The other keyword arguments are appended to the alist
-            ;; stored in the `extras' slot.  Make sure `:commit', which
-            ;; always exists and never has to be removed, comes first in
-            ;; the end result, so we can post-process the returned data
-            ;; by side-effect, e.g., to remove somewhat broken maintainer
-            ;; information, that cannot easily be encoded as json (see
-            ;; `package-build--archive-alist-for-json').
-            :url        (if (fboundp 'lm-website)
-                            (lm-website)
-                          (with-no-warnings
-                            (lm-homepage)))
-            :keywords   (lm-keywords-list)
-            ;; Newer `package.el' versions support both `:maintainers' and
-            ;; `:maintainer', while older versions only support the latter.
-            :maintainer  (car maintainers)
-            :maintainers maintainers
-            :authors     (lm-authors)
-            :commit      commit)))))
+                      (match-string-no-properties 1)))))
+        (oset rcp dependencies
+              (cond
+                ((fboundp 'lm-package-requires)
+                 (lm-package-requires))
+                ((fboundp 'package--prepare-dependencies)
+                 (and-let* ((require-lines
+                             (lm-header-multiline "package-requires")))
+                   (package--prepare-dependencies
+                    (package-read-from-string
+                     (string-join require-lines " ")))))))
+        (oset rcp webpage
+              (or (and-let* ((site (cond ((fboundp 'lm-website)
+                                          (lm-website))
+                                         ((fboundp 'lm-homepage)
+                                          (lm-homepage)))))
+                    (if (string-match package-build--http-regexp site)
+                        (replace-match "https" t t site 1)
+                      site))
+                  (and-let* ((format (oref rcp repopage-format)))
+                    (format format (oref rcp repo)))))
+        (oset rcp keywords (lm-keywords-list))
+        (oset rcp authors (package-build--authors))
+        (oset rcp maintainers (package-build--maintainers))))))
 
-(defun package-build--desc-from-package (rcp files)
-  "Return the package description for RCP.
+(defun package-build--normalize-summary (summary)
+  (if (or (not summary) (string-empty-p summary))
+      "[No description available]"
+    (setq summary (car (split-string summary "[\n\r]+" t "[\s\t]+")))
+    (when (string-suffix-p "." summary)
+      (setq summary (substring summary 0 -1)))
+    (concat (capitalize (substring summary 0 1))
+            (substring summary 1))))
 
-This function is used for packages that consist of multiple files.
+(defun package-build--authors (&optional file)
+  (lm-with-file file
+    (mapcan #'lm-crack-address
+            (lm-header-multiline "authors?"))))
 
-The returned value is a `package-desc' struct (which see).
-The values of the `name' and `version' slots are taken from RCP
-itself.  The value of `kind' is always `tar'.
-
-Other information is taken from the file named \"NAME.el\",
-which should appear in FILES.  As a fallback, \"NAME.el.in\"
-is also tried.  If neither file exists, then return nil."
-  (let* ((name (oref rcp name))
-         (version (oref rcp version))
-         (commit (oref rcp commit))
-         (file (concat name "-pkg.el"))
-         (file (or (car (rassoc file files))
-                   file)))
-    (and (or (file-exists-p file)
-             (file-exists-p (setq file (concat file ".in"))))
-         (let ((form (with-temp-buffer
-                       (insert-file-contents file)
-                       (read (current-buffer)))))
-           (unless (eq (car form) 'define-package)
-             (package-build--error name "No define-package found in %s" file))
-           (pcase-let*
-               ((`(,_ ,_ ,_ ,summary ,deps . ,extra) form)
-                (deps (eval deps))
-                (alt-desc (package-build--desc-from-library rcp files))
-                (alt (and alt-desc (package-desc-extras alt-desc))))
-             (when (string-match "[\r\n]" summary)
-               (package-build--error name
-                 "Illegal multi-line package description in %s" file))
-             (package-desc-from-define
-              name version
-              (if (string-empty-p summary)
-                  (or (and alt-desc (package-desc-summary alt-desc))
-                      "No description available.")
-                summary)
-              (mapcar (pcase-lambda (`(,pkg ,ver))
-                        (unless (symbolp pkg)
-                          (package-build--error name
-                            "Invalid package name in dependency: %S" pkg))
-                        (list pkg ver))
-                      deps)
-              :kind       'tar
-              :url        (or (alist-get :url extra)
-                              (alist-get :homepage extra)
-                              (alist-get :url alt))
-              :keywords   (or (alist-get :keywords extra)
-                              (alist-get :keywords alt))
-              :maintainer (or (alist-get :maintainer extra)
-                              (alist-get :maintainer alt))
-              :authors    (or (alist-get :authors extra)
-                              (alist-get :authors alt))
-              :commit     commit))))))
-
-(defun package-build--write-archive-entry (desc)
-  (with-temp-file
-      (expand-file-name (concat (package-desc-full-name desc) ".entry")
-                        package-build-archive-dir)
-    (set-buffer-file-coding-system 'utf-8)
-    (pp (cons (package-desc-name    desc)
-              (vector (package-desc-version desc)
-                      (package-desc-reqs    desc)
-                      (package-desc-summary desc)
-                      (package-desc-kind    desc)
-                      (package-desc-extras  desc)))
-        (current-buffer))))
+(defun package-build--maintainers (&optional file)
+  (lm-with-file file
+    (mapcan #'lm-crack-address
+            (or (lm-header-multiline "maintainers?")
+                (lm-header-multiline "authors?")))))
 
 ;;; Files Spec
 
@@ -1194,10 +1294,10 @@ is also tried.  If neither file exists, then return nil."
     "doc/dir" "doc/*.info" "doc/*.texi" "doc/*.texinfo"
     "docs/dir" "docs/*.info" "docs/*.texi" "docs/*.texinfo"
     (:exclude
-     ".dir-locals.el" "lisp/.dir-locals.el"
+     ".*.el" "lisp/.*.el"
      "test.el" "tests.el" "*-test.el" "*-tests.el"
      "lisp/test.el" "lisp/tests.el" "lisp/*-test.el" "lisp/*-tests.el"))
-  "Default value for :files attribute in recipes.")
+  "Default value for `:files' attribute in recipes.")
 
 (defun package-build-expand-files-spec (rcp &optional assert repo spec)
   "Return an alist of files of package RCP to be included in tarball.
@@ -1221,8 +1321,8 @@ order and can have the following form:
 - :defaults
 
   If the first element is `:defaults', then that means to prepend
-  the default files spec to the SPEC specified by the remaining
-  elements.
+  the default files spec (`package-build-default-files-spec') to
+  the SPEC specified by the remaining elements.
 
 - GLOB
 
@@ -1237,12 +1337,29 @@ order and can have the following form:
 
 - (:exclude GLOB...)
 
-  A list that begins with `:exclude' causes files that were
-  matched by earlier elements that are also matched by the second
-  and subsequent elements of this list to be removed from the
-  returned alist.  Files matched by later elements are not
-  affected."
-  (let ((default-directory (or repo (package-build--working-tree rcp)))
+  A list that begins with `:exclude' causes files that are also
+  matched by the second and subsequent elements of this list to
+  be removed from the returned alist.
+
+  Note that `:defaults' includes a `:exclude' and that it is not
+  possible to override its entries to include files that are
+  excluded by default.  If a file needs to be included that would
+  be excluded by default, then `:defaults' cannot be used.
+
+- (:inputs GLOB...)
+
+  A list that begins with `:inputs' specifies files, which are not
+  to be included in the package, but when modified still trigger a
+  new package version.  I.e., this function ignores this element,
+  but `package-build--spec-globs' does not.
+
+- (:rename SRC DEST)
+
+  A list that begins with `:rename' causes the file SRC to be
+  renamed and/or moved to DEST.  SRC and DEST are relative file
+  names (as opposed to globs) and both may contain directory
+  parts.  SRC must exist.  Avoid using this, if at all possible."
+  (let ((default-directory (or repo (package-recipe--working-tree rcp)))
         (spec (or spec (oref rcp files)))
         (name (oref rcp name)))
     (when (eq (car spec) :defaults)
@@ -1265,10 +1382,13 @@ order and can have the following form:
 SPEC is a full files spec as stored in a recipe object."
   (let (include exclude)
     (dolist (entry spec)
-      (if (eq (car-safe entry) :exclude)
-          (dolist (entry (cdr entry))
-            (push entry exclude))
-        (push entry include)))
+      (pcase (car-safe entry)
+        (:inputs)
+        (:exclude
+         (dolist (entry (cdr entry))
+           (push entry exclude)))
+        (:rename (push entry include))
+        (_ (push entry include))))
     (cl-set-difference
      (package-build--expand-files-spec-2 (nreverse include))
      (package-build--expand-files-spec-2 (nreverse exclude))
@@ -1280,37 +1400,40 @@ If SUBDIR is nil, use `default-directory'.  SPEC is expected to
 be a partial files spec, consisting of either all include rules
 or all exclude rules (with the `:exclude' keyword removed)."
   (mapcan (lambda (entry)
-            (if (stringp entry)
-                (mapcar (lambda (f)
-                          (cons f
-                                (concat subdir
-                                        (replace-regexp-in-string
-                                         "\\.el\\.in\\'"  ".el"
-                                         (file-name-nondirectory f)))))
-                        (file-expand-wildcards entry))
-              (package-build--expand-files-spec-2
-               (cdr entry)
-               (concat subdir (car entry) "/"))))
+            (cond
+              ((stringp entry)
+               (mapcar (lambda (f)
+                         (cons f (concat subdir (file-name-nondirectory f))))
+                       (file-expand-wildcards entry)))
+              ((eq (car-safe entry) :rename)
+               (list (cons (nth 1 entry) (nth 2 entry))))
+              ((package-build--expand-files-spec-2
+                (cdr entry)
+                (concat subdir (car entry) "/")))))
           spec))
 
-(defun package-build--copy-package-files (files target-dir)
+(defun package-build--copy-package-files (rcp files target-dir)
   "Copy FILES from `default-directory' to TARGET-DIR.
 FILES is a list of (SOURCE . DEST) relative filepath pairs."
   (package-build--message
    "Copying files (->) and directories (=>)\n  from %s\n  to %s"
-   default-directory target-dir)
+   default-directory (file-name-as-directory target-dir))
   (pcase-dolist (`(,src . ,dst) files)
     (let ((src* (expand-file-name src))
           (dst* (expand-file-name dst target-dir)))
       (make-directory (file-name-directory dst*) t)
-      (cond ((file-regular-p src*)
+      (cond ((not (file-in-directory-p src* default-directory))
+             (package-build--error rcp
+               "Symlink %s points outside package repository" src))
+            ((file-regular-p src*)
              (package-build--message
               "  %s %s -> %s" (if (equal src dst) " " "!") src dst)
              (copy-file src* dst*))
             ((file-directory-p src*)
              (package-build--message
               "  %s %s => %s" (if (equal src dst) " " "!") src dst)
-             (copy-directory src* dst*))))))
+             (copy-directory src* dst*))
+            ((package-build--message "File %s has unexpected type" src))))))
 
 (defun package-build--spec-globs (rcp)
   "Return a list of vcs arguments to match the files specified in RCP."
@@ -1337,10 +1460,15 @@ FILES is a list of (SOURCE . DEST) relative filepath pairs."
                 ((and `(:exclude . ,globs)
                       (guard (cl-every #'stringp globs)))
                  (mapcan (lambda (g) (toargs g t)) globs))
+                ((and `(:inputs . ,globs)
+                      (guard (cl-every #'stringp globs)))
+                 (mapcan #'toargs globs))
+                ((and `(:rename ,src ,dest)
+                      (guard (and (stringp src) (stringp dest))))
+                 (toargs src))
                 ((and `(,dir . ,globs)
                       (guard (stringp dir))
                       (guard (cl-every #'stringp globs)))
-                 dir ; Silence byte-compiler of Emacs < 28.1.
                  (mapcan #'toargs globs))))
             (let ((spec (or (oref rcp files) package-build-default-files-spec)))
               (if (eq (car spec) :defaults)
@@ -1350,7 +1478,7 @@ FILES is a list of (SOURCE . DEST) relative filepath pairs."
 ;;; Commands
 
 ;;;###autoload
-(defun package-build-archive (name &optional dump-archive-contents)
+(defun package-build-archive (name &optional dump-archive-contents silent)
   "Build a package archive for the package named NAME.
 If DUMP-ARCHIVE-CONTENTS is non-nil, the updated archive contents
 are subsequently dumped."
@@ -1358,116 +1486,104 @@ are subsequently dumped."
   (unless (file-exists-p package-build-archive-dir)
     (package-build--message "Creating directory %s" package-build-archive-dir)
     (make-directory package-build-archive-dir))
-  (let* ((start-time (current-time))
-         (rcp (package-recipe-lookup name))
-         (url (package-recipe--upstream-url rcp))
-         (repo (oref rcp repo))
-         (fetcher (package-recipe--fetcher rcp))
-         (version nil))
-    (cond ((not noninteractive)
-           (message " • %s package %s (from %s)..."
-                    (if package-build--inhibit-build "Fetching" "Building")
-                    name
-                    (if repo (format "%s:%s" fetcher repo) url)))
-          (package-build-verbose
-           (message "Package: %s" name)
-           (message "Fetcher: %s" fetcher)
-           (message "Source:  %s\n" url)))
-    (funcall package-build-fetch-function rcp)
-    (unless package-build--inhibit-build
-      (package-build--select-version rcp)
-      (setq version (oref rcp version))
-      (when version
-        (package-build--package rcp)
-        (when dump-archive-contents
-          (package-build-dump-archive-contents)))
-      (if (not version)
-          (message " ✗ Cannot determine version!")
-        (message " ✓ Success:")
-        (pcase-dolist (`(,file . ,attrs)
-                       (directory-files-and-attributes
-                        package-build-archive-dir nil
-                        (format "\\`%s-[0-9]+" name)))
-          (message "  %s  %s"
-                   (format-time-string
-                    "%FT%T%z" (file-attribute-modification-time attrs) t)
-                   file))))
-    (message "%s %s in %.3fs, finished at %s"
-             (if version "Built" "Fetched")
-             name
-             (float-time (time-since start-time))
-             (format-time-string "%FT%T%z" nil t))))
+  ;; On Emacs < 30.1 this expands to just `progn'.
+  (package-build--log-errors
+    (let* ((start-time (current-time))
+           (rcp (package-recipe-lookup name))
+           (url (oref rcp url))
+           (fetcher (package-recipe--fetcher rcp))
+           (version nil))
+      (unless silent
+        (message "%s%s package %s"
+                 (if noninteractive "\n • " "")
+                 (if package-build--inhibit-update "Fetching" "Building")
+                 name)
+        (cond ((and package-build-verbose (not noninteractive))
+               (message "Package: %s" name)
+               (message "Fetcher: %s" fetcher)
+               (message "Source:  %s\n" url))
+              ((message "From %s" url))))
+      (package-build--fetch rcp)
+      (unless package-build--inhibit-update
+        (package-build--select-version rcp)
+        (setq version (oref rcp version))
+        (when version
+          (package-build--package rcp)
+          (when dump-archive-contents
+            (package-build-dump-archive-contents)))
+        (cond (silent)
+              ((not version)
+               (message " ✗ Cannot determine version!"))
+              ((and package-build-verbose (not noninteractive))
+               (message " ✓ Success:")
+               (pcase-dolist (`(,file . ,attrs)
+                              (directory-files-and-attributes
+                               package-build-archive-dir nil
+                               (format "\\`%s-[0-9]+" name)))
+                 (message "  %s  %s"
+                          (format-time-string
+                           "%FT%T%z" (file-attribute-modification-time attrs) t)
+                          file)))))
+      (unless silent
+        (message "%s %s in %.3fs, finished at %s"
+                 (if version "Built" "Fetched")
+                 name
+                 (float-time (time-since start-time))
+                 (format-time-string "%FT%T%z" nil t))))))
 
 ;;;###autoload
 (defun package-build--package (rcp)
   "Build the package version specified by RCP.
 Return the archive entry for the package and store the package
 in `package-build-archive-dir'."
-  (let ((default-directory (package-build--working-tree rcp)))
+  (let ((default-directory (package-recipe--working-tree rcp)))
     (unwind-protect
-        (progn
-          (funcall package-build-checkout-function rcp)
-          (let ((files (package-build-expand-files-spec rcp t)))
-            (cond
-             ((= (length files) 0)
-              (package-build--error rcp
-                "Unable to find files matching recipe patterns"))
-             (package-build-build-function
-              (funcall package-build-build-function rcp files))
-             ((= (length files) 1)
-              (package-build--build-single-file-package rcp files))
-             (t
-              (package-build--build-multi-file-package rcp files)))
-            (when package-build-badge-data
-              (package-build--write-badge-image
-               (oref rcp name) (oref rcp version) package-build-archive-dir))))
-      (funcall package-build-cleanup-function rcp))))
+        (pcase-let (((eieio name version commit revdesc) rcp)
+                    (process-environment (copy-sequence process-environment)))
+          (package-build--checkout rcp)
+          (setenv "PACKAGE_VERSION" version)
+          (setenv "PACKAGE_REVISION" commit)
+          (setenv "PACKAGE_REVDESC" revdesc)
+          (when-let* ((_ package-build-run-recipe-shell-command)
+                      (command (oref rcp shell-command)))
+            (package-build--message "Running %s" command)
+            (package-build--call-sandboxed
+             rcp shell-file-name shell-command-switch command))
+          (when-let* ((_ package-build-run-recipe-make-targets)
+                      (targets (oref rcp make-targets)))
+            (package-build--message "Running make %s" (string-join targets " "))
+            (apply #'package-build--call-sandboxed rcp "make" targets))
+          (if-let* ((files (package-build-expand-files-spec rcp t)))
+              (funcall (or package-build-build-function
+                           'package-build--legacy-build)
+                       rcp files)
+            (package-build--error rcp
+              "Unable to find files matching recipe patterns"))
+          (when package-build-badge-data
+            (package-build--write-badge-image
+             (concat name "-badge") version package-build-archive-dir)))
+      (package-build--cleanup rcp))))
 
-(defun package-build--build-single-file-package (rcp files)
-  (let* ((name (oref rcp name))
-         (version (oref rcp version))
-         (commit (oref rcp commit))
-         (file (caar files))
-         (source (expand-file-name file))
-         (target (expand-file-name (concat name "-" version ".el")
-                                   package-build-archive-dir))
-         (desc (package-build--desc-from-library rcp files)))
-    (unless (member (downcase (file-name-nondirectory file))
-                    (list (downcase (concat name ".el"))
-                          (downcase (concat name ".el.in"))))
+(defun package-build--build-package (rcp files)
+  (pcase-let* (((eieio name version) rcp)
+               (tmpdir (file-name-as-directory
+                        (make-temp-file (concat name "-") t)))
+               (target (expand-file-name (concat name "-" version) tmpdir)))
+    (unless (rassoc (concat name ".el") files)
       (package-build--error name
-        "Single file %s does not match package name %s" file name))
-    (copy-file source target t)
-    (let ((enable-local-variables nil)
-          (make-backup-files nil)
-          (before-save-hook nil))
-      (with-current-buffer (find-file target)
-        (package-build--update-or-insert-header "Package-Commit" commit)
-        (package-build--update-or-insert-header "Package-Version" version)
-        (package-build--ensure-ends-here-line source)
-        (write-file target nil)
-        (kill-buffer)))
-    (package-build--write-pkg-readme rcp files)
-    (package-build--write-archive-entry desc)))
-
-(defun package-build--build-multi-file-package (rcp files)
-  (let* ((name (oref rcp name))
-         (version (oref rcp version))
-         (tmp-dir (file-name-as-directory (make-temp-file name t))))
-    (unwind-protect
-        (let* ((target (expand-file-name (concat name "-" version) tmp-dir))
-               (desc (or (package-build--desc-from-package rcp files)
-                         (package-build--desc-from-library rcp files 'tar)
-                         (package-build--error name
-                           "%s[-pkg].el matching package name is missing"
-                           name))))
-          (package-build--copy-package-files files target)
-          (package-build--write-pkg-file desc target)
-          (package-build--generate-info-files rcp files target)
-          (package-build--create-tar rcp tmp-dir)
-          (package-build--write-pkg-readme rcp files)
-          (package-build--write-archive-entry desc))
-      (delete-directory tmp-dir t nil))))
+        "Missing library \"%s.el\" matching package name `%s'" name name))
+    (package-build--extract-from-library rcp files)
+    (unless package-build--inhibit-build
+      (unwind-protect
+          (progn
+            (package-build--copy-package-files rcp files target)
+            (package-build--set-version-headers rcp target)
+            (package-build--write-pkg-file rcp target)
+            (package-build--generate-info-files rcp files target)
+            (package-build--create-tar rcp tmpdir)
+            (package-build--write-pkg-readme rcp files))
+        (delete-directory tmpdir t nil)))
+    (package-build--write-archive-entry rcp)))
 
 (defun package-build--cleanup (rcp)
   (cond ((cl-typep rcp 'package-git-recipe)
@@ -1531,13 +1647,16 @@ packages for which that returns non-nil are build."
 
 ;;; Archive
 
-(defun package-build-archive-alist ()
-  "Return the archive contents, without updating it first."
-  (let ((file (expand-file-name "archive-contents" package-build-archive-dir)))
-    (and (file-exists-p file)
-         (with-temp-buffer
-           (insert-file-contents file)
-           (cdr (read (current-buffer)))))))
+(defun package-build-archive-alist (&optional file)
+  "Return form in FILE, without updating it first.
+If optional FILE is nil, return from file \"archive-contents\"
+in `package-build-archive-dir'."
+  (unless file
+    (setq file (expand-file-name "archive-contents" package-build-archive-dir)))
+  (and (file-exists-p file)
+       (with-temp-buffer
+         (insert-file-contents file)
+         (cdr (read (current-buffer))))))
 
 (defun package-build-dump-archive-contents (&optional file pretty-print)
   "Update and return the archive contents.
@@ -1563,32 +1682,33 @@ If optional PRETTY-PRINT is non-nil, then pretty-print
              (name (symbol-name symbol))
              (outdated (assq symbol entries)))
         (cond
-         ((not (file-exists-p (expand-file-name name package-build-recipes-dir)))
-          ;; Recipe corresponding to this entry no longer exists.
-          (package-build--remove-archive-files entry))
-         (outdated
-          ;; Prefer the more recently built package, which may not
-          ;; necessarily have the highest version number, e.g., if
-          ;; commit histories were changed.
-          (package-build--remove-archive-files entry))
-         (t
-          (push entry entries)
-          ;; [Non]GNU ELPA recipes are not compatible with Melpa recipes.
-          ;; See around occurrences of "pkg-spec" in "package-vc.el";
-          ;; section "Specifications (elpa-packages)" in "README" of the
-          ;; "elpa-admin" branch in "emacs/elpa.git" repository; and also
-          ;; `elpaa--supported-keywords' and `elpaa--publish-package-spec'.
-          (and-let* ((recipe (with-demoted-errors "Recipe error: %S"
-                               (package-recipe-lookup name))))
-            (push `(,symbol
-                    :url ,(package-recipe--upstream-url recipe)
-                    ,@(and (cl-typep recipe 'package-hg-recipe)
-                           (list :vc-backend 'Hg))
-                    ,@(and-let* ((branch (oref recipe branch)))
-                        (list :branch branch)))
-                  vc-pkgs))))))
+          ((not (file-exists-p (expand-file-name name package-build-recipes-dir)))
+           ;; Recipe corresponding to this entry no longer exists.
+           (package-build--remove-archive-files entry))
+          (outdated
+           ;; Prefer the more recently built package, which may not
+           ;; necessarily have the highest version number, e.g., if
+           ;; commit histories were changed.
+           (package-build--remove-archive-files entry))
+          (t
+           (push entry entries)
+           ;; [Non]GNU ELPA recipes are not compatible with Melpa recipes.
+           ;; See around occurrences of "pkg-spec" in "package-vc.el";
+           ;; section "Specifications (elpa-packages)" in "README" of the
+           ;; "elpa-admin" branch in "emacs/elpa.git" repository; and also
+           ;; `elpaa--supported-keywords' and `elpaa--publish-package-spec'.
+           (and-let* ((recipe (with-demoted-errors "Recipe error: %S"
+                                (package-recipe-lookup name))))
+             (push `(,symbol
+                     :url ,(oref recipe url)
+                     ,@(and (cl-typep recipe 'package-hg-recipe)
+                            (list :vc-backend 'Hg))
+                     ,@(and-let* ((branch (oref recipe branch)))
+                         (list :branch branch)))
+                   vc-pkgs))))))
     (setq entries (cl-sort entries #'string< :key #'car))
     (with-temp-file (or file (expand-file-name "archive-contents"))
+      (set-buffer-file-coding-system 'utf-8)
       (let ((print-level nil)
             (print-length nil))
         (if pretty-print
@@ -1602,6 +1722,7 @@ If optional PRETTY-PRINT is non-nil, then pretty-print
     (setq vc-pkgs (cl-sort vc-pkgs #'string< :key #'car))
     (with-temp-file (expand-file-name "elpa-packages.eld"
                                       (and file (file-name-nondirectory file)))
+      (set-buffer-file-coding-system 'utf-8)
       (let ((print-level nil)
             (print-length nil))
         (insert "((")
@@ -1653,7 +1774,7 @@ a package."
   (with-temp-file file
     (insert
      (json-encode
-      (cl-mapcan
+      (mapcan
        (lambda (name)
          (with-demoted-errors "Recipe error: %S"
            (and (package-recipe-lookup name)
@@ -1671,10 +1792,10 @@ a package."
   "Convert INFO so that it can be serialize to JSON in the desired shape."
   (pcase-let ((`(,ver ,deps ,desc ,type . (,props)) (append info nil)))
     (list :ver ver
-          :deps (cl-mapcan (lambda (dep)
-                             (list (intern (format ":%s" (car dep)))
-                                   (cadr dep)))
-                           deps)
+          :deps (mapcan (lambda (dep)
+                          (list (intern (format ":%s" (car dep)))
+                                (cadr dep)))
+                        deps)
           :desc desc
           :type type
           :props props)))
@@ -1688,36 +1809,73 @@ a package."
                     (format "%s <%s>" name mail)
                   (or name
                       (format "<%s>" mail))))))
-    (cl-mapcan (lambda (entry)
-                 (list (intern (format ":%s" (car entry)))
-                       (let* ((info (cdr entry))
-                              (extra (aref info 4))
-                              (maintainer (assq :maintainer extra))
-                              (maintainers (assq :maintainers extra))
-                              (authors (assq :authors extra)))
-                         (when maintainer
-                           (setcdr maintainer
-                                   (format-person (cdr maintainer))))
-                         (when maintainers
-                           (if (cl-every #'listp (cdr maintainers))
-                               (setcdr maintainers
-                                       (mapcar #'format-person
-                                               (cdr maintainers)))
-                             (setq maintainers ; silence >= 30 compiler
-                                   (assq-delete-all :maintainers extra))))
-                         (when authors
-                           (if (cl-every #'listp (cdr authors))
-                               (setcdr authors
-                                       (mapcar #'format-person (cdr authors)))
-                             (setq authors ; silence >= 30 compiler
-                                   (assq-delete-all :authors extra))))
-                         (package-build--pkg-info-for-json info))))
-               (package-build-archive-alist))))
+    (mapcan (lambda (entry)
+              (list (intern (format ":%s" (car entry)))
+                    (let* ((info (cdr entry))
+                           (extra (aref info 4))
+                           (maintainer (assq :maintainer extra))
+                           (maintainers (assq :maintainers extra))
+                           (authors (assq :authors extra)))
+                      (when maintainer
+                        (setcdr maintainer
+                                (format-person (cdr maintainer))))
+                      (when maintainers
+                        (if (cl-every #'listp (cdr maintainers))
+                            (setcdr maintainers
+                                    (mapcar #'format-person
+                                            (cdr maintainers)))
+                          (setq maintainers ; silence >= 30 compiler
+                                (assq-delete-all :maintainers extra))))
+                      (when authors
+                        (if (cl-every #'listp (cdr authors))
+                            (setcdr authors
+                                    (mapcar #'format-person (cdr authors)))
+                          (setq authors ; silence >= 30 compiler
+                                (assq-delete-all :authors extra))))
+                      (package-build--pkg-info-for-json info))))
+            (package-build-archive-alist))))
 
 (defun package-build-archive-alist-as-json (file)
   "Dump the build packages list to FILE as json."
   (with-temp-file file
     (insert (json-encode (package-build--archive-alist-for-json)))))
+
+;;; Webpage
+
+(defun package-build--format-webpage (file dir)
+  (when (file-exists-p file)
+    (with-temp-file (expand-file-name file dir)
+      (save-excursion (insert-file-contents file))
+      (while (re-search-forward "${\\([^}]+\\)}" nil t)
+        (cond
+          ((string-prefix-p "list-" (match-string 1))
+           (let* ((channel (substring (match-string 1) 5))
+                  (beg (match-beginning 0))
+                  (col (- beg (save-excursion (goto-char beg) (pos-bol))))
+                  (sep (concat "\n" (make-string col ?\s)))
+                  (cnt (expand-file-name
+                        "archive-contents"
+                        (if (equal dir channel) dir (concat dir "/" channel))))
+                  (sig (concat cnt ".sig"))
+                  (pkgs (package-build-archive-alist cnt))
+                  (signed (file-exists-p sig)))
+             (replace-match "")
+             (insert
+              (mapconcat
+               (lambda (pkg)
+                 (pcase-let* ((`(,pkg . [,ver ,_ ,desc ,_ ,alist]) pkg)
+                              (ver (package-version-join ver))
+                              (url (alist-get :url alist))
+                              (pre (format "%s/%s" channel pkg)))
+                   (concat
+                    (format "<li><a href=\"%s\">%s</a> — " url pkg)
+                    (format "<a href=\"%s-%s.tar\">%s</a> " pre ver ver)
+                    (if signed
+                        (format "(<a href=\"%s-%s.tar.sig\">sig</a>) " pre ver)
+                      "— ")
+                    (format "<a href=\"%s-readme.txt\">%s</a></li>" pre desc))))
+               pkgs sep))))
+          ((replace-match (or (getenv (match-string 1)) "") t t)))))))
 
 ;;; _
 

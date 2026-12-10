@@ -1,6 +1,6 @@
-;;; funcs.el --- Helm Layer functions File for Spacemacs
+;;; funcs.el --- Helm Layer functions File for Spacemacs  -*- lexical-binding: nil; -*-
 ;;
-;; Copyright (c) 2012-2024 Sylvain Benner & Contributors
+;; Copyright (c) 2012-2025 Sylvain Benner & Contributors
 ;;
 ;; Author: Sylvain Benner <sylvain.benner@gmail.com>
 ;; URL: https://github.com/syl20bnr/spacemacs
@@ -72,6 +72,32 @@
 
 ;; Search tools integration
 
+(defun spacemacs/initial-search-input (&optional force-input)
+  "Get initial input from region for helm search functions.
+
+If region is not active and FORCE-INPUT is non-nil, return the symbol at point.
+If FORCE-INPUT is nil or there is no symbol at point,
+return the empty string."
+  (if (use-region-p)
+      (buffer-substring-no-properties
+       (region-beginning) (region-end))
+    (or (and force-input (thing-at-point 'symbol t))
+        "")))
+
+(defun spacemacs/helm-occur ()
+  "Wrapper to execute `helm-occur'."
+  (interactive)
+  (helm-multi-occur-1
+   (list (current-buffer))))
+
+(defun spacemacs/helm-occur-region-or-symbol ()
+  "Wrapper to execute `helm-occur'."
+  (interactive)
+  (helm-multi-occur-1
+   (list (current-buffer))
+   (and-let* ((input (spacemacs/initial-search-input t)))
+     (regexp-quote input))))
+
 (defun spacemacs//helm-do-ag-region-or-symbol (func &optional dir)
   "Search with `ag' with a default input."
   (require 'helm-ag)
@@ -79,11 +105,11 @@
              ;; make thing-at-point choosing the active region first
              ((symbol-function 'this-fn) (symbol-function 'thing-at-point))
              ((symbol-function 'thing-at-point)
-              (lambda (thing)
+              (lambda (thing &optional no-properties)
                 (let ((res (if (region-active-p)
                                (buffer-substring-no-properties
                                 (region-beginning) (region-end))
-                             (this-fn thing))))
+                             (this-fn thing no-properties))))
                   (when res (rxt-quote-pcre res))))))
     (funcall func dir)))
 
@@ -159,17 +185,6 @@ If DEFAULT-INPUTP is non nil then the current region or symbol at point
   (interactive)
   (spacemacs//helm-do-ag-region-or-symbol 'spacemacs/helm-files-do-ack))
 
-(defun spacemacs/helm-files-do-pt (&optional dir)
-  "Search in files with `pt'."
-  (interactive)
-  (let ((helm-ag-base-command "pt -e --nocolor --nogroup"))
-    (helm-do-ag dir)))
-
-(defun spacemacs/helm-files-do-pt-region-or-symbol ()
-  "Search in files with `pt' using a default input."
-  (interactive)
-  (spacemacs//helm-do-ag-region-or-symbol 'spacemacs/helm-files-do-pt))
-
 (defun spacemacs/helm-files-do-rg (&optional dir)
   "Search in files with `rg'."
   (interactive)
@@ -231,16 +246,6 @@ If DEFAULT-INPUTP is non nil then the current region or symbol at point
   (interactive)
   (spacemacs//helm-do-ag-region-or-symbol 'spacemacs/helm-files-do-ack default-directory))
 
-(defun spacemacs/helm-dir-do-pt ()
-  "Search in current directory with `pt'."
-  (interactive)
-  (spacemacs/helm-files-do-pt default-directory))
-
-(defun spacemacs/helm-dir-do-pt-region-or-symbol ()
-  "Search in current directory with `pt' with a default input."
-  (interactive)
-  (spacemacs//helm-do-ag-region-or-symbol 'spacemacs/helm-files-do-pt default-directory))
-
 (defun spacemacs/helm-dir-do-rg ()
   "Search in current directory with `rg'."
   (interactive)
@@ -292,17 +297,6 @@ If DEFAULT-INPUTP is non nil then the current region or symbol at point
   (interactive)
   (spacemacs//helm-do-ag-region-or-symbol 'spacemacs/helm-buffers-do-ack))
 
-(defun spacemacs/helm-buffers-do-pt (&optional _)
-  "Search in opened buffers with `pt'."
-  (interactive)
-  (let ((helm-ag-base-command "pt -e --nocolor --nogroup"))
-    (helm-do-ag-buffers)))
-
-(defun spacemacs/helm-buffers-do-pt-region-or-symbol ()
-  "Search in opened buffers with `pt' using a default input."
-  (interactive)
-  (spacemacs//helm-do-ag-region-or-symbol 'spacemacs/helm-buffers-do-pt))
-
 (defun spacemacs/helm-buffers-do-rg (&optional _)
   "Search in opened buffers with `rg'."
   (interactive)
@@ -344,7 +338,7 @@ If DEFAULT-INPUTP is non nil then the current region or symbol at point
     (spacemacs/helm-project-smart-do-search)))
 
 (defun spacemacs/helm-projectile-grep ()
-  "Replace `helm-projectile-grep' to actually use `ag', `pt' etc.."
+  "Replace `helm-projectile-grep' to actually use `ag', `rg' etc.."
   (interactive)
   (helm-exit-and-execute-action
    'spacemacs/helm-project-smart-do-search-in-dir))
@@ -380,23 +374,6 @@ If DEFAULT-INPUTP is non nil then the current region or symbol at point
     (if dir
         (spacemacs//helm-do-ag-region-or-symbol
          'spacemacs/helm-files-do-ack dir)
-      (message "error: Not in a project."))))
-
-(defun spacemacs/helm-project-do-pt ()
-  "Search in current project with `pt'."
-  (interactive)
-  (let ((dir (projectile-project-root)))
-    (if dir
-        (spacemacs/helm-files-do-pt dir)
-      (message "error: Not in a project."))))
-
-(defun spacemacs/helm-project-do-pt-region-or-symbol ()
-  "Search in current project with `pt' using a default input."
-  (interactive)
-  (let ((dir (projectile-project-root)))
-    (if dir
-        (spacemacs//helm-do-ag-region-or-symbol
-         'spacemacs/helm-files-do-pt dir)
       (message "error: Not in a project."))))
 
 (defun spacemacs/helm-project-do-rg ()
@@ -535,21 +512,32 @@ Removes the automatic guessing of the initial value based on thing at point. "
     (set-text-properties 0 (length input) nil input)
     (helm-find-files-1 input)))
 
+(defun spacemacs/helm-git-grep ()
+  "Search for a pattern in the Git repository of the current buffer."
+  (interactive)
+  (helm-grep-git-1 "" t nil ""))
+
+(defun spacemacs/helm-git-grep-at-point ()
+  "Search for the symbol at point in the Git repository of the current buffer."
+  (interactive)
+  (helm-grep-git-1 "" t))
+
  ;; Key bindings
 
 (defmacro spacemacs||set-helm-key (keys func)
   "Define a key bindings for FUNC using KEYS.
 Ensure that helm is required before calling FUNC."
-  (let ((func-name (intern (format "lazy-helm/%s" (symbol-name func)))))
+  (let* ((actual-func (if (consp func) (cdr func) func))
+         (func-name (intern (format "lazy-helm/%s" (symbol-name actual-func))))
+         (func-param (if (consp func) `(,(car func) . ,func-name) func-name)))
     `(progn
        (defun ,func-name ()
          ,(format "Wrapper to ensure that `helm' is loaded before calling %s."
-                  (symbol-name func))
+                  (symbol-name actual-func))
          (interactive)
          (require 'helm)
-         (command-execute ',func))
-       (spacemacs/set-leader-keys ,keys ',func-name))))
-
+         (command-execute ',actual-func))
+       (spacemacs/set-leader-keys ,keys ',func-param))))
  ;; Find files tweaks
 
 (defun spacemacs//helm-find-files-edit (candidate)
@@ -635,12 +623,33 @@ to buffers)."
 
 
 ;; theme
+(defun spacemacs//helm-themes-load (theme)
+  "Disable the `custom-enabled-themes'first then load the named THEME."
+  (mapc 'disable-theme custom-enabled-themes)
+  (if (string= theme "default")
+      t
+    (load-theme (intern theme) t)))
+
+(defun spacemacs//helm-themes-candidates ()
+  "Return list of available themes with `default' on the head."
+  (cons 'default (custom-available-themes)))
 
 (defun spacemacs/helm-themes ()
-  "Remove limit on number of candidates on `helm-themes'"
+  "List the theme candidates without number limit."
   (interactive)
-  (let (helm-candidate-number-limit)
-    (helm-themes)))
+  (let* (helm-candidate-number-limit
+         (get-theme (lambda () (or (car-safe custom-enabled-themes) 'default)))
+         (orig-theme (funcall get-theme)))
+    (unwind-protect
+        (unless (helm :prompt (format "pattern (current theme: %s): " orig-theme)
+                      :preselect (format "%s$" orig-theme)
+                      :sources (helm-build-sync-source "Selection Theme"
+                                 :candidates 'spacemacs//helm-themes-candidates
+                                 :action 'spacemacs//helm-themes-load
+                                 :persistent-action 'spacemacs//helm-themes-load)
+                      :buffer "*helm-themes*")
+          (unless (eq orig-theme (funcall get-theme))
+            (spacemacs//helm-themes-load (symbol-name orig-theme)))))))
 
 ;; Buffers ---------------------------------------------------------------------
 

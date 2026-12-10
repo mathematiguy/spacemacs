@@ -1,6 +1,6 @@
 ;;; funcs.el --- react layer funcs file for Spacemacs. -*- lexical-binding: t -*-
 ;;
-;; Copyright (c) 2012-2024 Sylvain Benner & Contributors
+;; Copyright (c) 2012-2025 Sylvain Benner & Contributors
 ;;
 ;; Author: Muneeb Shaikh <muneeb@reversehack.in>
 ;; URL: https://github.com/syl20bnr/spacemacs
@@ -70,8 +70,8 @@
            (goto-char (match-beginning 1))
            (let ((sexp (syntax-ppss)))
              ;; not inside string or comment
-             (not (or (nth 3 sexp)
-                      (nth 4 sexp))))))))
+             (not (or (ppss-string-terminator sexp)
+                      (ppss-comment-depth sexp))))))))
 
 (defun spacemacs//react-setup-yasnippet ()
   (yas-activate-extra-mode 'js-mode))

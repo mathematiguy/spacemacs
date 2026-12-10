@@ -1,6 +1,6 @@
-;;; config.el --- Lua Layer packages File for Spacemacs
+;;; config.el --- Lua Layer packages File for Spacemacs  -*- lexical-binding: nil; -*-
 ;;
-;; Copyright (c) 2012-2024 Sylvain Benner & Contributors
+;; Copyright (c) 2012-2025 Sylvain Benner & Contributors
 ;;
 ;; Author: Sylvain Benner <sylvain.benner@gmail.com>
 ;; URL: https://github.com/syl20bnr/spacemacs
@@ -25,10 +25,13 @@
 
 (spacemacs|define-jump-handlers lua-mode)
 
-(defvar lua-backend (if (configuration-layer/layer-used-p 'lsp) 'lsp 'lua-mode)
+(defvar lua-backend (cond
+                      ((configuration-layer/layer-used-p 'lsp) 'lsp)
+                      ((configuration-layer/layer-used-p 'eglot) 'eglot)
+                      (t 'lua-mode))
   "The backend to use for IDE features.
-Possible values are `lua-mode' and `lsp'.
-If `nil' then `lua-mode' is the default backend unless `lsp' layer is used.")
+Possible values are `lua-mode', `eglot' and `lsp'.
+If `nil' then `lua-mode' is the default backend unless `lsp' or `eglot' layer is used.")
 
 (defvar lua-lsp-server 'emmy
   "Language server to use for lsp backend.

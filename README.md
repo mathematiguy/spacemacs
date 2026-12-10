@@ -1,24 +1,24 @@
 <a name="top" id="fork-destination-box"></a>
-<a href="https://develop.spacemacs.org"><img src="assets/spacemacs-badge.svg" alt="Made with Spacemacs" height="20"></a>
+<a href="https://spacemacs.org"><img src="assets/spacemacs-badge.svg" alt="Made with Spacemacs" height="20"></a>
 <a href="https://www.gnu.org/licenses/gpl-3.0.en.html"><img src="assets/gplv3.png" alt="GPLv3 Software" align="right" height="20"></a>
 <a href="https://www.twitter.com/spacemacs"><img src="https://i.imgur.com/tXSoThF.png" alt="Twitter" align="right" height="20"></a>
 
 <!-- logo and links -->
 <p align="center"><img src="doc/img/title2.png" alt="Spacemacs"/></p>
 <p align="center">
-<b><a href="https://develop.spacemacs.org/doc/DOCUMENTATION#core-pillars">philosophy</a></b>
+<b><a href="https://spacemacs.org/doc/DOCUMENTATION#core-pillars">philosophy</a></b>
 |
-<b><a href="https://develop.spacemacs.org/doc/DOCUMENTATION#who-can-benefit-from-this">for whom?</a></b>
+<b><a href="https://spacemacs.org/doc/DOCUMENTATION#who-can-benefit-from-this">for whom?</a></b>
 |
-<b><a href="https://develop.spacemacs.org/doc/DOCUMENTATION#screenshots">screenshots</a></b>
+<b><a href="https://spacemacs.org/doc/DOCUMENTATION#screenshots">screenshots</a></b>
 |
-<b><a href="https://develop.spacemacs.org/doc/DOCUMENTATION.html">documentation</a></b>
+<b><a href="https://spacemacs.org/doc/DOCUMENTATION.html">documentation</a></b>
 |
 <b><a href="CONTRIBUTING.org">contribute</a></b>
 |
-<b><a href="https://develop.spacemacs.org/doc/DOCUMENTATION#achievements">achievements</a></b>
+<b><a href="https://spacemacs.org/doc/DOCUMENTATION#achievements">achievements</a></b>
 |
-<b><a href="https://develop.spacemacs.org/doc/FAQ">FAQ</a></b>
+<b><a href="https://spacemacs.org/doc/FAQ">FAQ</a></b>
 </p>
 
 
@@ -41,20 +41,20 @@ configuration, and if you have all [prerequisites](#prerequisites) installed,
 you can install Spacemacs with one line:
 
 * shell:
-  ```sh
-  git clone https://github.com/syl20bnr/spacemacs $HOME/.emacs.d
-  ```
+   ```sh
+   git clone https://github.com/syl20bnr/spacemacs "${HOME}/.emacs.d"
+   ```
 
 * Windows PowerShell:
 
   ```powershell
-  git clone https://github.com/syl20bnr/spacemacs $HOME/.emacs.d
+  git clone https://github.com/syl20bnr/spacemacs "${HOME}/.emacs.d"
   ```
 
   If `HOME` is not set in environment or in registry:
 
   ```powershell
-  git clone https://github.com/syl20bnr/spacemacs $env:APPDATA/.emacs.d
+  git clone https://github.com/syl20bnr/spacemacs "${env:APPDATA}/.emacs.d"
   ```
 
 If you do have an existing Emacs configuration, look at the [full installation
@@ -144,7 +144,6 @@ Last but not least there are a lot of high class tutorials available on YouTube:
 
    - [ripgrep (rg)][ripgrep]
    - [The silver searcher (ag)][ag]
-   - [The platinum searcher (pt)][pt]
    - [ack][]
    - [GNU Grep][] or [BSD Grep][]
 
@@ -159,7 +158,7 @@ Last but not least there are a lot of high class tutorials available on YouTube:
 1. Most Linux distribution ships a package manager already and if this is the
    case you are all set for this step.
 
-   If it doesn't, you may need to build the softwares mentioned below from their
+   If it doesn't, you may need to build the software mentioned below from their
    sources.
 
 2. In most distributions, Emacs is installed via an `emacs` package from the
@@ -196,8 +195,9 @@ Last but not least there are a lot of high class tutorials available on YouTube:
    fc-cache -fv
    ```
 
-6. *(Optional)* If your distribution is listed [here][ripgrep-installation],
-   follow the instructions. Otherwise, you can download its pre-built binary or
+6. *(Optional)* If your distribution is listed
+   [here][ripgrep-installation], follow the instructions to install
+   ripgrep (rg). Otherwise, you can download its pre-built binary or
    build it from source.
 
 ### macOS
@@ -218,6 +218,14 @@ Last but not least there are a lot of high class tutorials available on YouTube:
 
       # install latest stable release, with Spacemacs icon and native compilation
       brew install emacs-plus --with-spacemacs-icon --with-native-comp
+      ```
+
+      You will require the latest version of Xcode Command Line tools, which can be
+      downloaded from the [Apple Developer Portal](https://developer.apple.com/download/all/)
+      or by running the following command:
+
+      ```sh
+      softwareupdate --all --install --force
       ```
 
    2. [Emacs Mac Port][] adds native GUI support to Emacs 28. And the full list
@@ -335,35 +343,35 @@ If you need to follow that path we recommend to at least use a package manager l
    set it as an environment variable, with the same value as environment
    variable `HOMEPATH`, which usually looks like `C:\Users\<username>`.
 
-2. Since Spacemacs will now be downloaded at `$HOME/.emacs.d`, if it already
+2. Since Spacemacs will now be downloaded at `"${HOME}/.emacs.d"`, if it already
    exists it'll be overridden.
 
-   Also, if you have either `$HOME/.emacs.el` or `$HOME/.emacs`, they will
-   appear before Spacemacs in Emacs's initialization steps. Thus they must be
-   renamed in order for Spacemacs to load correctly.
+   Also, if you have either `"${HOME}/.emacs.el"` or `"${HOME}/.emacs"`, they
+   will appear before Spacemacs in Emacs's initialization steps. Thus they must
+   be renamed in order for Spacemacs to load correctly.
 
    To backup/rename the aforementioned files/directory, in shell:
 
    ```sh
-   [ -d $HOME/.emacs.d ] && mv $HOME/.emacs.d $HOME/.emacs.d.bak
-   [ -f $HOME/.emacs.el ] && mv $HOME/.emacs.el .emacs.el.bak
-   [ -f $HOME/.emacs ] && mv $HOME/.emacs $HOME/.emacs.bak
+   [ -d "${HOME}/.emacs.d" ] && mv "${HOME}/.emacs.d" "${HOME}/.emacs.d.bak"
+   [ -f "${HOME}/.emacs.el" ] && mv "${HOME}/.emacs.el" "${HOME}/.emacs.el.bak"
+   [ -f "${HOME}/.emacs" ] && mv "${HOME}/.emacs" "${HOME}/.emacs.bak"
    ```
 
     or in PowerShell:
 
     ```powershell
-    if( TestPath -Path $HOME/.emacs.d )
+    if( Test-Path -Path "${HOME}/.emacs.d" )
     {
-        Rename-Item $HOME/.emacs.d $HOME/.emacs.d.bak
+        Rename-Item "${HOME}/.emacs.d" "${HOME}/.emacs.d.bak"
     }
-    if( TestPath -Path $HOME/.emacs.el )
+    if( Test-Path -Path "${HOME}/.emacs.el" )
     {
-        Rename-Item $HOME/.emacs.el $HOME/.emacs.el.bak
+        Rename-Item "${HOME}/.emacs.el" "${HOME}/.emacs.el.bak"
     }
-    if( TestPath -Path $HOME/.emacs )
+    if( Test-Path -Path "${HOME}/.emacs" )
     {
-        Rename-Item $HOME/.emacs $HOME/.emacs.bak
+        Rename-Item "${HOME}/.emacs" "${HOME}/.emacs.bak"
     }
     ```
 
@@ -371,7 +379,7 @@ If you need to follow that path we recommend to at least use a package manager l
    and PowerShell:
 
    ```sh
-   git clone https://github.com/syl20bnr/spacemacs $HOME/.emacs.d
+   git clone https://github.com/syl20bnr/spacemacs "${HOME}/.emacs.d"
    ```
 
    In case you have a limited internet connection or limited speed:
@@ -390,21 +398,21 @@ Spacemacs is loaded:
 When Emacs is started, it looks for the init file
 [in a deterministic way][Emacs: Find Init]. The
 [default installation](#default-install) exploits it by occupying
-`$HOME/.emacs.d/init.el` and let Emacs use it as its init file.
+`"${HOME}/.emacs.d/init.el"` and let Emacs use it as its init file.
 
 In other word, in default installation, Emacs find and load
-`$HOME/.emacs.d/init.el`, which is then responsible to load other files in
-`$HOME/.emacs.d`.
+`"${HOME}/.emacs.d/init.el"`, which is then responsible to load other files in
+`"${HOME}/.emacs.d"`.
 
 If you want to install Spacemacs to a different location, you need to make
 sure it's loaded by Emacs in one of its [init file][Emacs: Find Init].
 
-For example, if you've cloned Spacemacs to `$HOME/Spacemacs`, and if you use
-`$HOME/.emacs.el` as Emacs init file, then the following lines in
-`$HOME/.emacs.el`:
+For example, if you've cloned Spacemacs to `"${HOME}/Spacemacs"`, and if you use
+`"${HOME}/.emacs.el"` as Emacs init file, then the following lines in
+`"${HOME}/.emacs.el"`:
 
 ```elisp
-;; load Spacemacs's initialization file, "~" is equivalent to "$HOME"
+;; load Spacemacs's initialization file, "~" is equivalent to "${HOME}"
 (load-file "~/Spacemacs/init.el")
 ```
 
@@ -415,7 +423,7 @@ For example, if you've cloned Spacemacs to `$HOME/Spacemacs`, and if you use
    bootstrap.
 
 2. Once the bootstrap packages are installed, Spacemacs checks whether you have
-   an customization file `$HOME/.spacemacs`, known as `dotspacemacs`:
+   an customization file `"${HOME}/.spacemacs"`, known as `dotspacemacs`:
 
    - If it already exists, Spacemacs loads it as the configuration.
    - Otherwise, you need to answer a few questions and Spacemacs will generate
@@ -434,10 +442,11 @@ For example, if you've cloned Spacemacs to `$HOME/Spacemacs`, and if you use
    [quick start guide][QUICK_START.org] for more information.
 
 5. In case you want to store your `dotspacemacs` at another location, say
-   under `$HOME/.spacemacs.d`:
+   under `"${HOME}/.spacemacs.d"`:
 
-   - First set the environment variable `SPACEMACSDIR` to `$HOME/.spacemacs.d`.
-   - Move `$HOME/.spacemacs` to `$HOME/.spacemacs.d/init.el`.
+   - First set the environment variable `SPACEMACSDIR` to
+   `"${HOME}/.spacemacs.d"`.
+   - Move `"${HOME}/.spacemacs"` to `"${HOME}/.spacemacs.d/init.el"`.
 
    In other word, set `SPACEMACSDIR` to the parent directory of your
    `dotspacemacs`, and move `dotspacemacs` to the said directory.
@@ -457,10 +466,9 @@ Dock][icon-mac-instructions].
 ## Notes
 
 - Depending on the installed version of GnuTLS, securely installing Emacs
-  packages may fail. It may also fail if you have a bad internet environment.
-  In either case it is possible to install packages using `emacs --insecure`.
-  However be aware that this means your packages will be transferred using HTTP,
-  use at your own risk.
+  packages may fail. If this happens to you please update your OS and Emacs.
+  If you are behind a company proxy please trust the company firewall cert.
+  We do not longer support disabling https due to security reasons.
 
 - (*Windows)* If the following error occurs after starting Emacs:
 
@@ -507,7 +515,7 @@ Packages]` button, or use the convenient keybinding <kbd>SPC f e U</kbd>**
 
 If you are still on the old `master` branch (i.e., if
 `git branch --show-current` shows `master` instead of `develop`),
-you need to [upgrade to `develop`](https://practical.li/spacemacs/install-spacemacs/switch-to-develop/)
+you need to [upgrade to `develop`](https://practical.li/spacemacs/reference/switch-to-develop/)
 first.
 
 # Quotes
@@ -572,24 +580,24 @@ badge](#top).
 
 If you used Spacemacs in a project, and you want to show that fact, you can use
 the Spacemacs badge: [![Built with
-Spacemacs](https://cdn.rawgit.com/syl20bnr/spacemacs/442d025779da2f62fc86c2082703697714db6514/assets/spacemacs-badge.svg)](https://develop.spacemacs.org)
+Spacemacs](https://cdn.rawgit.com/syl20bnr/spacemacs/442d025779da2f62fc86c2082703697714db6514/assets/spacemacs-badge.svg)](https://spacemacs.org)
 
 - For Markdown:
 
    ```markdown
-   [![Built with Spacemacs](https://cdn.rawgit.com/syl20bnr/spacemacs/442d025779da2f62fc86c2082703697714db6514/assets/spacemacs-badge.svg)](https://develop.spacemacs.org)
+   [![Built with Spacemacs](https://cdn.rawgit.com/syl20bnr/spacemacs/442d025779da2f62fc86c2082703697714db6514/assets/spacemacs-badge.svg)](https://spacemacs.org)
    ```
 
 - For HTML:
 
    ```html
-   <a href="https://develop.spacemacs.org"><img alt="Built with Spacemacs" src="https://cdn.rawgit.com/syl20bnr/spacemacs/442d025779da2f62fc86c2082703697714db6514/assets/spacemacs-badge.svg" /></a>
+   <a href="https://spacemacs.org"><img alt="Built with Spacemacs" src="https://cdn.rawgit.com/syl20bnr/spacemacs/442d025779da2f62fc86c2082703697714db6514/assets/spacemacs-badge.svg" /></a>
    ```
 
 - For Org-mode:
 
    ```org
-   [[https://develop.spacemacs.org][file:https://cdn.rawgit.com/syl20bnr/spacemacs/442d025779da2f62fc86c2082703697714db6514/assets/spacemacs-badge.svg]]
+   [[https://spacemacs.org][file:https://cdn.rawgit.com/syl20bnr/spacemacs/442d025779da2f62fc86c2082703697714db6514/assets/spacemacs-badge.svg]]
    ```
 
 Thank you!
@@ -630,7 +638,6 @@ Thank you!
 [ripgrep]: https://github.com/BurntSushi/ripgrep
 [ripgrep-installation]: https://github.com/BurntSushi/ripgrep#installation=
 [ag]: https://github.com/ggreer/the_silver_searcher
-[pt]: https://github.com/monochromegane/the_platinum_searcher
 [ack]: https://github.com/beyondgrep/ack3
 [GNU Grep]: https://www.gnu.org/software/grep/
 [BSD Grep]: https://man.openbsd.org/grep

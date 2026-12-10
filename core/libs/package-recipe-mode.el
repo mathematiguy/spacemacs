@@ -1,11 +1,11 @@
 ;;; package-recipe-mode.el --- Major-mode for editing package recipes  -*- lexical-binding:t; coding:utf-8 -*-
 
-;; Copyright (C) 2011-2024 Donald Ephraim Curtis
-;; Copyright (C) 2012-2024 Steve Purcell
-;; Copyright (C) 2016-2024 Jonas Bernoulli
-;; Copyright (C) 2009 Phil Hagelberg
+;; Copyright (C) 2011-2021 Donald Ephraim Curtis
+;; Copyright (C) 2012-2021 Steve Purcell
+;; Copyright (C) 2016-2026 Jonas Bernoulli
 
 ;; Author: Donald Ephraim Curtis <dcurtis@milkbox.net>
+;; Maintainer: Jonas Bernoulli <jonas@bernoulli.dev>
 ;; Homepage: https://github.com/melpa/package-build
 ;; Keywords: maint tools
 
@@ -44,15 +44,10 @@
   "Keymap for `package-recipe-mode'.")
 
 ;;;###autoload
-(if (fboundp 'lisp-data-mode) ; Since Emacs 28.1.
-    (define-derived-mode package-recipe-mode lisp-data-mode "Melpa-Recipe"
-      "Major mode for buffers holding Melpa package recipes."
-      :group 'package-build
-      (package-recipe-mode--enable))
-  (define-derived-mode package-recipe-mode emacs-lisp-mode "Melpa-Recipe"
-    "Major mode for buffers holding Melpa package recipes."
-    :group 'package-build
-    (package-recipe-mode--enable)))
+(define-derived-mode package-recipe-mode lisp-data-mode "Melpa-Recipe"
+  "Major mode for buffers holding Melpa package recipes."
+  :group 'package-build
+  (package-recipe-mode--enable))
 
 (defun package-recipe-mode--enable ()
   (setq-local package-build-recipes-dir default-directory)
@@ -70,9 +65,9 @@ Use \\[package-build-current-recipe] to build this recipe, \
 (defun package-build-create-recipe (name fetcher)
   "Create a new recipe for the package named NAME using FETCHER."
   (interactive
-   (list (read-string "Package name: ")
-         (intern (completing-read "Fetcher: " package-recipe--fetchers
-                                  nil t nil nil "github"))))
+    (list (read-string "Package name: ")
+          (intern (completing-read "Fetcher: " package-recipe--fetchers
+                                   nil t nil nil "github"))))
   (let ((recipe-file (expand-file-name name package-build-recipes-dir)))
     (when (file-exists-p recipe-file)
       (error "Recipe already exists"))

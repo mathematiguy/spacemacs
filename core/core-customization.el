@@ -1,6 +1,6 @@
 ;;; core-customization.el --- Spacemacs Core File -*- lexical-binding: t -*-
 ;;
-;; Copyright (c) 2012-2024 Sylvain Benner & Contributors
+;; Copyright (c) 2012-2025 Sylvain Benner & Contributors
 ;;
 ;; Author: Eugene "JAremko" Yaremenko <w3techplayground@gmail.com>
 ;; URL: https://github.com/syl20bnr/spacemacs
@@ -128,7 +128,7 @@ Return t if VAL is valid, and return an error when VAL is invalid or when
 VAR-SYMBOL is not a spacemacs custom variable.
 
 This function should be used with `apply-partially', and be set to the
-`safe-local-variable' perperty of VAR-SYMBOL. `apply-partially' returns a
+`safe-local-variable' property of VAR-SYMBOL. `apply-partially' returns a
 validation function that takes one argument and validate it against the scheme
 of VAR-SYMBOL.
 
@@ -140,20 +140,20 @@ Thus it returns t when VAL is valid and nil otherwise."
       (or (validate-value val type nil) t)
     (user-error "%s is not a Spacemacs customization variable" var-symbol)))
 
-(defun spacemacs-customization//group-variables (group-symbol)
-  "Given customization group symbol get its variables."
+(defun spacemacs-customization//group-variables (group)
+  "Given customization group name GROUP, get its variables."
   (let (ret-val)
     (cl-labels ((rec (gs)
                      (cl-dolist (el (get gs 'custom-group))
                        (cl-case (cadr el)
                          (custom-variable (push (car el) ret-val))
                          (custom-group (rec (car el)))))))
-      (rec group-symbol))
+      (rec group))
     ret-val))
 
-(defun spacemacs-customization//validate-group-vars (group-symbol)
-  "Given customization group symbol validate its variables."
-  (dolist (var (spacemacs-customization//group-variables group-symbol))
+(defun spacemacs-customization//validate-group-vars (group)
+  "Given customization group name GROUP, validate its variables."
+  (dolist (var (spacemacs-customization//group-variables group))
     (let ((val (symbol-value var))
           (type (custom-variable-type var)))
       (condition-case err (validate-value val type)
@@ -172,8 +172,8 @@ Thus it returns t when VAL is valid and nil otherwise."
   (spacemacs-customization//validate-group-vars 'spacemacs-dotspacemacs-layers))
 
 (defun spacemacs-customization//create-layer-group (layer-name category-name)
-  "Create customization group heirarchy for the LAYER-NAME configurations.
-Layers customization group symbol is returned."
+  "Create customization group hierarchy for the LAYER-NAME configurations.
+The layer's customization group symbol is returned."
   (let* ((category-group-name (format "spacemacs-layers-%s" category-name))
          (layer-group-name (format "%s-%s" category-group-name layer-name))
          (category-group-symbol (intern category-group-name)))

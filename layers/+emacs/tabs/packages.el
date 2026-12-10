@@ -1,4 +1,4 @@
-;;; packages.el --- tabs layer packages file for Spacemacs.
+;;; packages.el --- tabs layer packages file for Spacemacs.  -*- lexical-binding: nil; -*-
 ;;
 ;; Copyright (c) 2012-2018, 2020 Sylvain Benner & Contributors
 ;;
@@ -34,7 +34,7 @@
     (require 'all-the-icons))
 
   (use-package centaur-tabs
-    :demand
+    :defer t
     :custom
     (centaur-tabs-set-icons tabs-icons)
     (centaur-tabs-gray-out-icons 'buffer)
@@ -44,6 +44,10 @@
     (centaur-tabs-close-button "✕")
     (centaur-tabs-modified-marker "•")
     (centaur-tabs-cycle-scope 'tabs)
+    :init
+    (if (daemonp)
+        (add-hook 'server-after-make-frame-hook #'centaur-tabs-mode)
+      (centaur-tabs-mode t))
     :config
     (unless (daemonp)
       (setq centaur-tabs-set-bar tabs-selected-tab-bar))
@@ -52,7 +56,6 @@
     (if tabs-group-by-project
         (centaur-tabs-group-by-projectile-project)
       (centaur-tabs-group-buffer-groups))
-    (centaur-tabs-mode t)
 
     (when tabs-auto-hide
       (add-hook 'window-setup-hook 'spacemacs//tabs-timer-hide)

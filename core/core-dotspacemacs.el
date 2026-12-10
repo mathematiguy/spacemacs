@@ -1,6 +1,6 @@
 ;;; core-dotspacemacs.el --- Spacemacs Core File -*- lexical-binding: t -*-
 ;;
-;; Copyright (c) 2012-2024 Sylvain Benner & Contributors
+;; Copyright (c) 2012-2025 Sylvain Benner & Contributors
 ;;
 ;; Author: Sylvain Benner <sylvain.benner@gmail.com>
 ;; URL: https://github.com/syl20bnr/spacemacs
@@ -20,12 +20,35 @@
 ;; You should have received a copy of the GNU General Public License
 ;; along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+(require 'core-command-line)
 (require 'core-load-paths)
 (require 'core-customization)
+
+(when (version<= emacs-version "28")
+  (autoload 'if-let* "subr-x"))
+
+(defconst dotspacemacs-directory
+  (file-name-as-directory
+   (or (getenv "SPACEMACSDIR")
+       (if-let* ((xdg-conf (getenv "XDG_CONFIG_HOME"))
+                 (xdg-conf-spacemacs (concat (file-name-as-directory xdg-conf) "spacemacs/"))
+                 ((file-directory-p xdg-conf-spacemacs)))
+           xdg-conf-spacemacs
+         "~/.spacemacs.d/")))
+  "Directory containing Spacemacs customizations.
+- If environment variable SPACEMACSDIR is set and that directory exists,
+  use that value.
+- If environment variable XDG_CONFIG_HOME is set and its subdirectory
+  \"spacemacs\" exists, use that value.
+- Otherwise use \"~/.spacemacs.d/\".")
 
 (defconst dotspacemacs-template-directory
   (concat spacemacs-core-directory "templates/")
   "Templates directory.")
+
+(defconst dotspacemacs-template-file
+  (concat dotspacemacs-template-directory "dotspacemacs-template.el")
+  "Path to .spacemacs template file.")
 
 (defconst dotspacemacs-test-results-buffer "*dotfile-test-results*"
   "Name of the buffer to display dotfile test results.")
@@ -35,35 +58,23 @@
 Useful for users in order to given them a hint of potential bottleneck in
 their configuration.")
 
-(defconst dotspacemacs-directory
-  (let* ((spacemacs-dir-env (getenv "SPACEMACSDIR"))
-         (spacemacs-dir (if spacemacs-dir-env
-                            (file-name-as-directory spacemacs-dir-env)
-                          "~/.spacemacs.d/")))
-    (when (file-directory-p spacemacs-dir)
-      spacemacs-dir))
-  "Directory containing Spacemacs customizations (defaults to nil).
-- If environment variable SPACEMACSDIR is set and that directory exists,
-  use that value.
-- Otherwise use ~/.spacemacs.d if it exists.")
-
 (defconst dotspacemacs-filepath
-  (let* ((spacemacs-dir-env (getenv "SPACEMACSDIR"))
-         (spacemacs-init (if spacemacs-dir-env
-                             (concat (file-name-as-directory spacemacs-dir-env)
-                                     "init.el")
-                           "~/.spacemacs")))
-      (if (file-regular-p spacemacs-init)
-          spacemacs-init
-        (let ((fallback-init "~/.spacemacs.d/init.el"))
-          (if (file-regular-p fallback-init)
-              fallback-init
-            spacemacs-init))))
+  (let* ((spacemacs-init
+          (if (file-directory-p dotspacemacs-directory)
+              (concat dotspacemacs-directory "init.el")
+            "~/.spacemacs")))
+    (if (file-regular-p spacemacs-init)
+        spacemacs-init
+      (let ((fallback-init "~/.spacemacs.d/init.el"))
+        (if (file-regular-p fallback-init)
+            fallback-init
+          "~/.spacemacs"))))
   "Filepath to Spacemacs configuration file (defaults to ~/.spacemacs).
-- If environment variable SPACEMACSDIR is set and $SPACEMACSDIR/init.el
-  exists, use that value.
+- If the `dotspacemacs-directory' exists and it contains \"init.el\" file,
+  use that value.
 - Otherwise use ~/.spacemacs if it exists.
-- Otherwise use ~/.spacemacs.d/init.el if it exists.")
+- Otherwise use ~/.spacemacs.d/init.el if it exists.
+- Otherwise use ~/.spacemacs whether it exists or not.")
 
 (spacemacs|defc dotspacemacs-distribution 'spacemacs
   "Base distribution to use. This is a layer contained in the directory
@@ -71,28 +82,6 @@ their configuration.")
 or `spacemacs'."
   '(choice (const spacemacs-base) (const spacemacs))
   'spacemacs-dotspacemacs-layers)
-
-(spacemacs|defc dotspacemacs-enable-emacs-pdumper nil
-  "If non-nil then enable support for the portable dumper. You'll need
-to compile Emacs 27 from source following the instructions in file
-EXPERIMENTAL.org at the root of the git repository."
-  'boolean
-  'spacemacs-dotspacemacs-init)
-
-(spacemacs|defc dotspacemacs-emacs-pdumper-executable-file "emacs"
-  "File path pointing to emacs 27 or later executable."
-  'string
-  'spacemacs-dotspacemacs-init)
-
-(spacemacs|defc dotspacemacs-emacs-dumper-dump-file
-  (format "spacemacs-%s.pdmp" emacs-version)
-  "Name of the Spacemacs dump file. This is the file will be created by the
-portable dumper in the cache directory under dumps sub-directory.
-To load it when starting Emacs add the parameter `--dump-file'
-when invoking Emacs 27.1 executable on the command line, for instance:
-./emacs --dump-file=$HOME/.emacs.d/.cache/dumps/spacemacs-27.1.pdmp"
-  'string
-  'spacemacs-dotspacemacs-init)
 
 (spacemacs|defc dotspacemacs-gc-cons '(100000000 0.1)
   "Set `gc-cons-threshold' and `gc-cons-percentage' when startup finishes.
@@ -109,13 +98,6 @@ in emacs 27."
   'integer
   'spacemacs-dotspacemacs-init)
 
-(spacemacs|defc dotspacemacs-elpa-https t
-  "If non nil ELPA repositories are contacted via HTTPS whenever it's
-possible. Set it to nil if you have no way to use HTTPS in your
-environment, otherwise it is strongly recommended to let it set to t."
-  'boolean
-  'spacemacs-dotspacemacs-init)
-
 (spacemacs|defc dotspacemacs-elpa-timeout 5
   "Maximum allowed time in seconds to contact an ELPA repository."
   'integer
@@ -129,7 +111,7 @@ state and should only be used for testing."
   'boolean
   'spacemacs-dotspacemacs-init)
 
-(spacemacs|defc dotspacemacs-verify-spacelpa-archives nil
+(spacemacs|defc dotspacemacs-verify-spacelpa-archives t
   "If non-nil then verify the signature for downloaded Spacelpa archives."
   'boolean
   'spacemacs-dotspacemacs-init)
@@ -176,7 +158,7 @@ a layer lazily."
   'spacemacs-dotspacemacs-layers)
 
 (spacemacs|defc dotspacemacs-additional-packages '()
-  "List of additional packages that will be installed wihout being
+  "List of additional packages that will be installed without being
 wrapped in a layer. If you need some configuration for these
 packages then consider to create a layer, you can also put the
 configuration in `dotspacemacs/user-config'."
@@ -204,10 +186,13 @@ in `dotspacemacs-themes'.")
       (and (eq dotspacemacs-editing-style 'hybrid)
            hybrid-style-enable-evilified-state)))
 
-(defun spacemacs//support-hjkl-navigation-p ()
-  "Returns non-nil if navigation keys should be evilified."
-  (or (eq dotspacemacs-editing-style 'vim)
-      (and (eq dotspacemacs-editing-style 'hybrid)
+(defun spacemacs//support-hjkl-navigation-p (&optional style)
+  "Returns non-nil if navigation keys should be evilified.
+
+STYLE defaults to `dotspacemacs-editing-style'."
+  (setq style (or style dotspacemacs-editing-style))
+  (or (eq style 'vim)
+      (and (eq style 'hybrid)
            hybrid-style-enable-hjkl-bindings)))
 
 (spacemacs|defc dotspacemacs-startup-banner 'official
@@ -227,15 +212,24 @@ will be applied to scale the banner."
   'spacemacs-dotspacemacs-init)
 
 (spacemacs|defc dotspacemacs-startup-buffer-show-version t
-  "If true, show Spacemacs and Emacs version at the top right of the
+  "If non-nil, show Spacemacs and Emacs version at the top right of the
 Spacemacs buffer."
   'boolean
   'spacemacs-dotspacemacs-init)
 
-(spacemacs|defc dotspacemacs-startup-buffer-show-icons t
-  "If true, show file icons for entries and headings on spacemacs buffer.
-This has no effect in terminal or if \"all-the-icons\" is not installed."
-  'boolean
+(spacemacs|defc dotspacemacs-startup-buffer-show-icons nil
+  "If non-nil, show file icons for entries and headings on spacemacs
+buffer, it requires \"nerd-icons\" package been installed.
+
+For graphic frame, it also requires a nerd font been installed (Execute
+the `nerd-icons-install-fonts' to install the font file).
+
+For terminal frame, it requires a nerd font available on Terminal
+(Please make sure your terminal working with nerd font first then try
+this feature).
+
+Set the value to quoted `display-graphic-p' for graphic frame only."
+  '(choice boolean (const all))
   'spacemacs-dotspacemacs-init)
 
 (spacemacs|defc dotspacemacs-scratch-mode 'text-mode
@@ -243,20 +237,23 @@ This has no effect in terminal or if \"all-the-icons\" is not installed."
   'symbol
   'spacemacs-dotspacemacs-init)
 
-(spacemacs|defc dotspacemacs-initial-scratch-message 'nil
+(spacemacs|defc dotspacemacs-initial-scratch-message nil
   "Initial message in the scratch buffer."
   '(choice (const nil) string)
   'spacemacs-dotspacemacs-init)
 
 (spacemacs|defc dotspacemacs-check-for-update nil
-  "If non nil then spacemacs will check for updates at startup
+  "If non-nil then spacemacs will check for updates at startup
 when the current branch is not `develop'. Note that checking for
 new versions works via git commands, thus it calls GitHub services
 whenever you start Emacs."
   'boolean
   'spacemacs-dotspacemacs-init)
 
-(spacemacs|defc dotspacemacs-configuration-layers '(emacs-lisp)
+(spacemacs|defc dotspacemacs-configuration-layers '(emacs-lisp
+                                                    helm
+                                                    multiple-cursors
+                                                    treemacs)
   "List of configuration layers to load."
   '(repeat (choice symbol (cons symbol sexp)))
   'spacemacs-dotspacemacs-layers)
@@ -268,7 +265,10 @@ whenever you start Emacs."
                                       spacemacs-light)
   "List of themes, the first of the list is loaded when spacemacs starts.
 Press `SPC T n' to cycle to the next theme in the list (works great
-with 2 themes variants, one dark and one light"
+with 2 themes variants, one dark and one light). A theme from external
+package can be defined with `:package', or a theme can be defined with
+`:location' to download the theme package, refer the themes section in
+DOCUMENTATION.org for the full theme specifications."
   '(repeat (choice symbol (cons symbol sexp)))
   'spacemacs-dotspacemacs-init)
 
@@ -336,7 +336,7 @@ pressing `<leader> m`. Set it to `nil` to disable it."
   'spacemacs-dotspacemacs-init)
 
 (spacemacs|defc dotspacemacs-major-mode-emacs-leader-key
-  (if window-system "<M-return>" "C-M-m")
+  (if window-system "M-<return>" "C-M-m")
   "Major mode leader key accessible in `emacs state' and `insert state'"
   'string
   'spacemacs-dotspacemacs-init)
@@ -346,12 +346,10 @@ pressing `<leader> m`. Set it to `nil` to disable it."
   'string
   'spacemacs-dotspacemacs-init)
 
-(spacemacs|defc dotspacemacs-command-key "SPC"
+(spacemacs|defc dotspacemacs-emacs-command-key "SPC"
   "The key used for Emacs commands (M-x) (after pressing on the leader key)."
   'string
   'spacemacs-dotspacemacs-init)
-(defvaralias 'dotspacemacs-emacs-command-key 'dotspacemacs-command-key
-  "New official name for `dotspacemacs-command-key'")
 
 (spacemacs|defc dotspacemacs-distinguish-gui-tab nil
   "If non nil, distinguish C-i and tab in the GUI version of Emacs."
@@ -367,12 +365,17 @@ pressing `<leader> m`. Set it to `nil` to disable it."
                                             :weight normal
                                             :width normal)
   "Default font or prioritized list of fonts. This setting has no effect when
-running Emacs in terminal. The font set here will be used for default and
-fixed-pitch faces. The `:size' can be specified as
+running Emacs in terminal. The font set here will be used for `default' and
+`fixed-pitch' faces. The `:size' can be specified as
 a non-negative integer (pixel size), or a floating-point (point size).
 Point size is recommended, because it's device independent. (default 10.0)"
   '(choice (cons string sexp)
            (repeat (cons string sexp)))
+  'spacemacs-dotspacemacs-init)
+
+(spacemacs|defc dotspacemacs-default-icons-font 'all-the-icons
+  "Default icons font, it can be `all-the-icons' or `nerd-fonts'."
+  '(choice (const all-the-icons) (const nerd-icons))
   'spacemacs-dotspacemacs-init)
 
 (spacemacs|defc dotspacemacs-folding-method 'evil
@@ -380,14 +383,12 @@ Point size is recommended, because it's device independent. (default 10.0)"
   '(choice (const evil) (const origami) (const vimish))
   'spacemacs-dotspacemacs-init)
 
-(spacemacs|defc dotspacemacs-undo-system 'undo-tree
+(spacemacs|defc dotspacemacs-undo-system 'undo-redo
   "The backend used for undo/redo functionality. Possible values are
-`undo-tree', `undo-fu' and `undo-redo', see also `evil-undo-system'.
+`undo-redo', `undo-fu' and `undo-tree' see also `evil-undo-system'.
 Note that saved undo history does not get transferred when changing
-from undo-tree to undo-fu or undo-redo.
-The default is currently 'undo-tree, but it will likely be changed
-and at some point removed because undo-tree is not maintained anymore."
-  '(choice (const undo-redo) (const undo-fu) (const undo-tree))
+your undo system from or to undo-tree. (default `undo-redo')"
+  '(choice (const undo-fu) (const undo-redo) (const undo-tree))
   'spacemacs-dotspacemacs-init)
 
 (spacemacs|defc dotspacemacs-default-layout-name "Default"
@@ -476,6 +477,52 @@ window even if another same-purpose window is available. If non
 nil, `switch-to-buffer' displays the buffer in a same-purpose
 window even if the buffer can be displayed in the current
 window."
+  'boolean
+  'spacemacs-dotspacemacs-init)
+
+(spacemacs|defc dotspacemacs-enable-cycling nil
+  "Make consecutive tab key presses after
+`spacemacs/alternate-buffer' (SPC TAB) or
+`spacemacs/alternate-window' (SPC w TAB) cycle through previous buffers
+or windows. After arriving at the destination buffer/window, from the
+point of view of consecutive commands, it is as if the destination was
+directly switched to. By default, the backspace key cycles in the
+opposite direction.
+
+You can customize the cycling keys with the options
+`spacemacs-default-cycle-forwards-key',
+`spacemacs-default-cycle-backwards-key', or with the command-specific
+variants `spacemacs-alternate-buffer-cycle-forwards-key',
+`spacemacs-alternate-buffer-cycle-backwards-key'
+`spacemacs-alternate-window-cycle-forwards-key', and
+`spacemacs-alternate-window-cycle-backwards-key',
+
+Moreover, you can set the option `transient-cycles-show-cycling-keys' to
+nil to suppress the message specifying the cycling keys in each invocation.
+
+Note that this feature requires Emacs 29 or later.
+
+Set the option to t in order to enable cycling for all current and
+future cycling commands. Alternatively, choose a subset of the currently
+supported commands: '(alternate-buffer alternate-window). (default nil)"
+  '(choice (const t)
+           (repeat (choice (const alternate-buffer)
+                           (const alternate-window))))
+  'spacemacs-dotspacemacs-init)
+
+(spacemacs|defc dotspacemacs-maximize-window-keep-side-windows t
+  "Whether side windows (such as those created by treemacs or neotree)
+are kept or minimized by `spacemacs/toggle-maximize-window' (SPC w m)."
+  'boolean
+  'spacemacs-dotspacemacs-init)
+
+(spacemacs|defc dotspacemacs-enable-load-hints nil
+  "If nil, no load-hints enabled. If t, enable the load-hints."
+  '(choice (const nil) (const t) (const aggressive))
+  'spacemacs-dotspacemacs-init)
+
+(spacemacs|defc dotspacemacs-enable-package-quickstart nil
+  "If t, try the `package-quickstart' for package startup."
   'boolean
   'spacemacs-dotspacemacs-init)
 
@@ -643,14 +690,18 @@ Possible values are:
 `all' to aggressively delete empty lines and long sequences of whitespace,
 `trailing' to delete only the whitespace at end of lines,
 `changed' to delete only whitespace for changed lines or
-`nil' to disable cleanup."
+`nil' to disable cleanup.
+
+The variable `global-spacemacs-whitespace-cleanup-modes' controls
+which major modes have whitespace cleanup enabled or disabled
+by default."
   '(choice (const nil) (const all) (const trailing) (const changed))
   'spacemacs-dotspacemacs-init)
 
-(spacemacs|defc dotspacemacs-search-tools '("rg" "ag" "pt" "ack" "grep")
+(spacemacs|defc dotspacemacs-search-tools '("rg" "ag" "ack" "grep")
   "List of search tool executable names. Spacemacs uses the first installed
-tool of the list. Supported tools are `rg', `ag', `pt', `ack' and `grep'."
-  '(set (const "rg") (const "ag") (const "pt") (const "ack") (const "grep"))
+tool of the list. Supported tools are `rg', `ag', `ack' and `grep'."
+  '(set (const "rg") (const "ag") (const "ack") (const "grep"))
   'spacemacs-dotspacemacs-init)
 
 (spacemacs|defc dotspacemacs-startup-lists '((recents  . 5)
@@ -689,7 +740,7 @@ number of recent files to show in each project."
   'spacemacs-dotspacemacs-init)
 
 (spacemacs|defc dotspacemacs-startup-buffer-multi-digit-delay 0.4
-  "The minimum delay in seconds between number key presses."
+  "The maximum delay in seconds between number key presses."
   'number
   'spacemacs-dotspacemacs-init)
 
@@ -709,7 +760,7 @@ visiting README.org files of Spacemacs."
   'boolean
   'spacemacs-dotspacemacs-init)
 
-(spacemacs|defc dotspacemacs-new-empty-buffer-major-mode nil
+(spacemacs|defc dotspacemacs-new-empty-buffer-major-mode 'text-mode
   "Set the major mode for a new empty buffer."
   'symbol
   'spacemacs-dotspacemacs-init)
@@ -871,14 +922,18 @@ Returns non nil if the layer has been effectively inserted."
     (setq dotspacemacs--user-config-elapsed-time
           (float-time (time-subtract (current-time) stime)))))
 
+;; TODO: A substantial portion of `spacemacs/init' is duplicated here.  Perhaps
+;; they could share the same underlying implementation, and thus make
+;; `dotspacemacs/sync-configuration-layers' more reliably synchronize all of the
+;; settings that are specified in the dotfile.
 (defun dotspacemacs/sync-configuration-layers (&optional arg)
   "Synchronize declared layers in dotfile with spacemacs.
 
 Called with `C-u' skips `dotspacemacs/user-config'.
 Called with `C-u C-u' skips `dotspacemacs/user-config' _and_ preliminary tests."
   (interactive "P")
-  (when (file-exists-p dotspacemacs-filepath)
-    (with-current-buffer (find-file-noselect dotspacemacs-filepath)
+  (when (file-exists-p (dotspacemacs/location))
+    (with-current-buffer (find-file-noselect (dotspacemacs/location))
       (let ((dotspacemacs-loading-progress-bar nil))
         (setq spacemacs-loading-string "")
         (save-buffer)
@@ -893,22 +948,21 @@ Called with `C-u C-u' skips `dotspacemacs/user-config' _and_ preliminary tests."
                 (setq dotspacemacs-editing-style
                       (dotspacemacs//read-editing-style-config
                        dotspacemacs-editing-style))
+                (spacemacs//set-default-font-from-dotfile)
                 (dotspacemacs/call-user-env)
-                ;; try to force a redump when reloading the configuration
-                (let ((spacemacs-force-dump t))
-                  (configuration-layer/load))
+                (configuration-layer/load)
                 (if (member arg '((4) (16)))
                     (message (concat "Done (`dotspacemacs/user-config' "
                                      "function has been skipped)."))
                   (dotspacemacs|call-func dotspacemacs/user-config
                                           "Calling dotfile user config...")
+                  (dotspacemacs|call-func dotspacemacs/emacs-custom-settings
+                                          "Calling dotfile Emacs custom settings...")
                   (run-hooks 'spacemacs-post-user-config-hook)
                   (message "Done.")))
             (switch-to-buffer-other-window dotspacemacs-test-results-buffer)
             (spacemacs-buffer/warning "Some tests failed, check `%s' buffer"
-                                      dotspacemacs-test-results-buffer))))))
-  (when (configuration-layer/package-used-p 'spaceline)
-    (spacemacs//restore-buffers-powerline)))
+                                      dotspacemacs-test-results-buffer)))))))
 
 (eval-and-compile
   (defun dotspacemacs/get-variable-string-list ()
@@ -930,32 +984,29 @@ If SYMBOL value is `display-graphic-p' then return the result of
   `(if (eq 'display-graphic-p ,symbol) (display-graphic-p) ,symbol))
 
 (defun dotspacemacs/location ()
-  "Return the absolute path to the spacemacs dotfile."
-  dotspacemacs-filepath)
+  "Return the absolute path to the spacemacs dotfile.
+
+Error if the Spacemacs dotfile was not loaded due to command line arguments."
+  (if (and spacemacs-load-dotspacemacs
+           (not (eq 'template spacemacs-load-dotspacemacs)))
+      dotspacemacs-filepath
+    (error "Spacemacs started with --no-dotspacemacs or --default-dotspacemacs; cannot modify dotfile")))
 
 (defun dotspacemacs/copy-template ()
-  "Copy `.spacemacs.template' in home directory. Ask for confirmation
-before copying the file if the destination already exists."
-  (interactive)
-  (let* ((copy? (if (file-exists-p dotspacemacs-filepath)
-                    (y-or-n-p
-                     (format "%s already exists. Do you want to overwrite it ? "
-                             dotspacemacs-filepath)) t)))
-    (when copy?
-      (copy-file (concat dotspacemacs-template-directory ".spacemacs.template")
-                 dotspacemacs-filepath t)
-      (message "%s has been installed." dotspacemacs-filepath))))
+  "Copy `dotspacemacs-template.el' to `dotspacemacs-filepath'.
 
-(defun dotspacemacs//ido-completing-read (prompt candidates)
-  "Call `ido-completing-read' with a CANDIDATES alist where the key is
-a display strng and the value is the actual value to return."
-  (let ((ido-max-window-height (1+ (length candidates))))
-    (cadr (assoc (ido-completing-read prompt (mapcar 'car candidates))
-                 candidates))))
+Ask for confirmation before copying the file if the destination already exists."
+  (interactive)
+  (copy-file dotspacemacs-template-file dotspacemacs-filepath 1)
+  (message "%s has been installed." dotspacemacs-filepath))
 
 (defun dotspacemacs/maybe-install-dotfile ()
-  "Install the dotfile if it does not exist."
-  (unless (file-exists-p dotspacemacs-filepath)
+  "Install the dotfile if it does not exist and we are meant to use one.
+Do nothing when Spacemacs was started with `--no-dotspacemacs' or
+`--default-dotspacemacs', since in that case we never read
+`dotspacemacs-filepath' and so have no reason to create it."
+  (unless (or (memq spacemacs-load-dotspacemacs '(nil template))
+              (file-exists-p dotspacemacs-filepath))
     (spacemacs-buffer/set-mode-line "Dotfile wizard installer" t)
     (when (dotspacemacs/install 'with-wizard)
       (configuration-layer/load))))
@@ -972,26 +1023,37 @@ If ARG is non nil then ask questions to the user before installing the dotfile."
            ;; editing style
            `(("dotspacemacs-editing-style 'vim"
               ,(format
-                "dotspacemacs-editing-style '%S"
-                (dotspacemacs//ido-completing-read
-                 "What is your preferred editing style? "
-                 '(("Among the stars aboard the Evil flagship (vim)"
-                    vim)
-                   ("On the planet Emacs in the Holy control tower (emacs)"
-                    emacs)))))
+                "dotspacemacs-editing-style '%s"
+                (cadr (read-multiple-choice
+                       "What is your preferred editing style?"
+                       '((?v "vim") (?e "emacs") (?h "hybrid"))
+                       (substitute-command-keys "\
+Choose your editing style.
+
+`vim': Recommended for users familiar with Vim, and the most popular choice.
+Use \\`SPC' as your leader key.
+
+`emacs': Key bindings compatible with vanilla Emacs.
+Use \\`M-m' as your leader key.
+
+`hybrid': Like Vim, but use Emacs-style key bindings in insert state.
+Use \\`SPC' as your leader key.
+") t))))
              ("dotspacemacs-distribution 'spacemacs"
               ,(format
-                "dotspacemacs-distribution '%S"
-                (dotspacemacs//ido-completing-read
-                 "What distribution of spacemacs would you like to start with? "
-                 `(("The standard distribution, recommended (spacemacs)"
-                    spacemacs)
-                   (,(concat "A minimalist distribution that you can build on "
-                             "(spacemacs-base)")
-                    spacemacs-base)))))))))
-    (with-current-buffer (find-file-noselect
-                          (concat dotspacemacs-template-directory
-                                  ".spacemacs.template"))
+                "dotspacemacs-distribution '%s"
+                (cadr (read-multiple-choice
+                       "What distribution of spacemacs would you like to start with?"
+                       `((?s "spacemacs")
+                         (?b "spacemacs-base"))
+                       (substitute-command-keys "\
+`spacemacs': The standard distribution.
+Recommended for most users.
+
+`spacemacs-base': A minimalist distribution that you can build on.
+Configures only the minimal packages for core Spacemacs functionality.
+") t))))))))
+    (with-current-buffer (find-file-noselect dotspacemacs-template-file)
       (dolist (p preferences)
         (goto-char (point-min))
         (re-search-forward (car p))
@@ -1011,11 +1073,15 @@ If ARG is non nil then ask questions to the user before installing the dotfile."
 
 (defun dotspacemacs/load-file ()
   "Load ~/.spacemacs if it exists."
-  (let ((dotspacemacs (dotspacemacs/location)))
-    (if (file-exists-p dotspacemacs)
-        (unless (with-demoted-errors "Error loading .spacemacs: %S"
-                  (load dotspacemacs))
-          (dotspacemacs/safe-load))))
+  (cl-case spacemacs-load-dotspacemacs
+    ((nil))
+    ((template) (load dotspacemacs-template-file))
+    (t
+     (let ((dotspacemacs (dotspacemacs/location)))
+       (if (file-exists-p dotspacemacs)
+           (unless (with-demoted-errors "Error loading .spacemacs: %S"
+                     (load dotspacemacs))
+             (dotspacemacs/safe-load))))))
   (advice-add 'dotspacemacs/layers :after
               'spacemacs-customization//validate-dotspacemacs-layers-vars)
   (advice-add 'dotspacemacs/init :after
@@ -1023,80 +1089,82 @@ If ARG is non nil then ask questions to the user before installing the dotfile."
   (advice-add 'dotspacemacs/user-config :around
               'dotspacemacs//profile-user-config))
 
+
+
+;;; Spacemacs custom frame title format specifiers
+
+(when (version< emacs-version "31.0.90")
+  (define-advice format-spec
+      (:around (f format specification &rest rest)
+               spacemacs-backport-046db640)
+    "Backport of 046db640 as advice.
+
+That Emacs commit fixes `format-spec' to run the specifier functions in
+the correct (outer) buffer."
+    (let* ((orig-buffer (current-buffer))
+           (specification
+            (mapcar (lambda (pair)
+                      (if (functionp (cdr pair))
+                          (let ((f (cdr pair)))
+                            (cons (car pair)
+                                  (lambda () (with-current-buffer orig-buffer (funcall f)))))
+                        pair))
+                    specification)))
+      (apply f format specification rest))))
+
+(defun spacemacs//escape-verbatim-for-title (string)
+  (string-replace "%" "%%" string))
+
+(defvar-local spacemacs--buffer-project-name nil)
+(defun spacemacs//buffer-project-name ()
+  "Return the current buffer's `projectile-project-name', or \"-\".
+
+Cached in a buffer-local variable."
+  (with-memoization spacemacs--buffer-project-name
+    (spacemacs//escape-verbatim-for-title
+     (if (fboundp 'projectile-project-name)
+         (projectile-project-name)
+       "-"))))
+
+(defvar-local spacemacs--buffer-abbreviated-filename nil)
+(defun spacemacs//buffer-abbreviated-filename ()
+  "Return the abbreviated file name for the current buffer, or its buffer name.
+
+Cached in a buffer-local variable."
+  (with-memoization spacemacs--buffer-abbreviated-filename
+    (spacemacs//escape-verbatim-for-title
+     (abbreviate-file-name (or (buffer-file-name)
+                               (buffer-name))))))
+
+(defvar spacemacs--title-format-spec
+  `((?a . ,#'spacemacs//buffer-abbreviated-filename)
+    (?t . ,#'spacemacs//buffer-project-name)
+    (?S . ,(lambda () (spacemacs//escape-verbatim-for-title (system-name))))
+    (?I . ,(spacemacs//escape-verbatim-for-title invocation-name))
+    (?U . ,(spacemacs//escape-verbatim-for-title user-login-name)))
+  "Format specifiers for `dotspacemacs-frame-title-format'.")
+
 (defun spacemacs/title-prepare (title-format)
   "A string is printed verbatim except for %-constructs.
+
+TITLE-FORMAT may contain all of the %-constructs valid for
+`frame-title-format', as well as the following:
+
   %a -- prints the `abbreviated-file-name', or `buffer-name'
   %t -- prints `projectile-project-name'
   %I -- prints `invocation-name'
   %S -- prints `system-name'
-  %U -- prints contents of $USER
-  %b -- prints buffer name
-  %f -- prints visited file name
-  %F -- prints frame name
-  %s -- prints process status
-  %p -- prints percent of buffer above top of window, or Top, Bot or All
-  %P -- prints percent of buffer above bottom of window, perhaps plus Top, or
-  print Bottom or All
-  %m -- prints mode name
-  %n -- prints Narrow if appropriate
-  %z -- prints mnemonics of buffer, terminal, and keyboard coding systems
-  %Z -- like %z, but including the end-of-line format"
-  ;; save-match-data to work around Emacs bug, see
-  ;; https://github.com/syl20bnr/spacemacs/issues/9700
-  (save-match-data
-    ;; disable buffer-list-update-hook to work around recursive invocations
-    ;; caused by the temp-buffer used by `format-spec' below, see
-    ;; https://github.com/syl20bnr/spacemacs/issues/12387
-    (let* ((buffer-list-update-hook nil)
-           (project-name
-            (when (string-match-p "%t" title-format)
-              (if (boundp 'spacemacs--buffer-project-name)
-                  spacemacs--buffer-project-name
-                (setq-local spacemacs--buffer-project-name
-                            (if (fboundp 'projectile-project-name)
-                                (projectile-project-name)
-                              "-")))))
-           (abbreviated-file-name
-            (when (string-match-p "%a" title-format)
-              (if (boundp 'spacemacs--buffer-abbreviated-filename)
-                  spacemacs--buffer-abbreviated-filename
-                (setq-local spacemacs--buffer-abbreviated-filename
-                            (abbreviate-file-name (or (buffer-file-name)
-                                                      (buffer-name)))))))
-           (fs (format-spec-make
-                ?a abbreviated-file-name
-                ?t project-name
-                ?S (system-name)
-                ?I invocation-name
-                ?U (or (getenv "USER") "")
-                ?b "%b"
-                ?f "%f"
-                ?F "%F"
-                ?* "%*"
-                ?+ "%+"
-                ?s "%s"
-                ?l "%l"
-                ?c "%c"
-                ?p "%p"
-                ?P "%P"
-                ?m "%m"
-                ?n "%n"
-                ?z "%z"
-                ?Z "%Z"
-                ?\[ "%["
-                ?\] "%]"
-                ?% "%%"
-                ?- "%-")))
+  %U -- prints `user-login-name'"
+  (format-spec title-format spacemacs--title-format-spec t))
 
-      (format-spec title-format fs))))
+
 
 (defun dotspacemacs/safe-load ()
   "Error recovery from malformed .spacemacs.
 Loads default .spacemacs template and suspends pruning of orphan packages.
 Informs users of error and prompts for default editing style for use during
 error recovery."
-  (load (concat dotspacemacs-template-directory
-                ".spacemacs.template"))
+  (load dotspacemacs-template-file)
   (define-advice dotspacemacs/layers (:after (&rest _) error-recover-preserve-packages)
     (setq-default dotspacemacs-install-packages 'used-but-keep-unused)
     (advice-remove 'dotspacemacs/layers #'dotspacemacs/layers@error-recover-preserve-packages))
@@ -1122,16 +1190,18 @@ error recovery."
   (insert
    (format (concat "\n* Testing settings in dotspacemacs/layers "
                    "[[file:%s::dotspacemacs/layers][Show in File]]\n")
-           dotspacemacs-filepath))
+           (dotspacemacs/location)))
   ;; protect global values of these variables
-  (let (dotspacemacs-additional-packages
-        dotspacemacs-configuration-layer-path
-        dotspacemacs-configuration-layers
-        dotspacemacs-excluded-packages
-        dotspacemacs-install-packages
-        (passed-tests 0)
-        (total-tests 0))
-    (load dotspacemacs-filepath)
+  (dlet (dotspacemacs-additional-packages
+         dotspacemacs-configuration-layer-path
+         dotspacemacs-configuration-layers
+         dotspacemacs-excluded-packages
+         dotspacemacs-install-packages
+         ;; `passed-tests' and `total-tests' are expected to be dynamically bound
+         ;; when `spacemacs//test-list' is called.
+         (passed-tests 0)
+         (total-tests 0))
+    (load (dotspacemacs/location))
     (dotspacemacs/layers)
     (spacemacs//test-list 'stringp
                           'dotspacemacs-configuration-layer-path
@@ -1149,28 +1219,28 @@ error recovery."
              (concat "** RESULTS: "
                      "[[file:%s::dotspacemacs/layers][dotspacemacs/layers]] "
                      "passed %s out of %s tests\n")
-             dotspacemacs-filepath passed-tests total-tests))
+             (dotspacemacs/location) passed-tests total-tests))
     (equal passed-tests total-tests)))
 
 (defmacro dotspacemacs||let-init-test (&rest body)
   "Macro to protect dotspacemacs variables"
-  `(let ((fpath dotspacemacs-filepath)
+  `(let ((fpath (dotspacemacs/location))
          ,@(mapcar (lambda (symbol)
                      `(,symbol ,(let ((v (symbol-value symbol)))
                                   (if (or (symbolp v) (listp v))
                                       `',v v))))
-                   (dotspacemacs/get-variable-list))
-         (passed-tests 0) (total-tests 0))
-     (setq dotspacemacs-filepath fpath)
-     (load dotspacemacs-filepath)
-     ,@body))
+                   (dotspacemacs/get-variable-list)))
+     (dlet ((passed-tests 0) (total-tests 0))
+       (setq dotspacemacs-filepath fpath)
+       (load dotspacemacs-filepath)
+       ,@body)))
 
 (defun dotspacemacs//test-dotspacemacs/init ()
   "Tests for `dotspacemacs/init'"
   (insert
    (format (concat "\n* Testing settings in dotspacemacs/init "
                    "[[file:%s::dotspacemacs/init][Show in File]]\n")
-           dotspacemacs-filepath))
+           (dotspacemacs/location)))
   (dotspacemacs||let-init-test
    (dotspacemacs/init)
    (spacemacs//test-var
@@ -1243,7 +1313,7 @@ error recovery."
             (concat "** RESULTS: "
                     "[[file:%s::dotspacemacs/init][dotspacemacs/init]] "
                     "passed %s out of %s tests\n")
-            dotspacemacs-filepath passed-tests total-tests))
+            (dotspacemacs/location) passed-tests total-tests))
    (equal passed-tests total-tests)))
 
 (defun dotspacemacs/test-dotfile (&optional hide-buffer)
@@ -1269,10 +1339,10 @@ Return non-nil if all the tests passed."
         (let (buffer-read-only)
           (erase-buffer)
           (insert (format "* Running tests on [[file:%s][%s]] (v%s)\n"
-                          dotspacemacs-filepath dotspacemacs-filepath "0.0"))
+                          (dotspacemacs/location) (dotspacemacs/location) "0.0"))
           ;; dotspacemacs-version not implemented yet
           ;; (insert (format "* Running tests on %s (v%s)\n"
-          ;;                 dotspacemacs-filepath dotspacemacs-version))
+          ;;                 (dotspacemacs/location) dotspacemacs-version))
           (prog1
               ;; execute all tests no matter what
               (cl-reduce (lambda (x y)

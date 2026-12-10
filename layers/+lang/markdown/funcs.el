@@ -1,6 +1,6 @@
-;;; funcs.el --- Markdown Layer Functions File for Spacemacs
+;;; funcs.el --- Markdown Layer Functions File for Spacemacs  -*- lexical-binding: nil; -*-
 ;;
-;; Copyright (c) 2012-2024 Sylvain Benner & Contributors
+;; Copyright (c) 2012-2025 Sylvain Benner & Contributors
 ;;
 ;; Author: Sylvain Benner <sylvain.benner@gmail.com>
 ;; URL: https://github.com/syl20bnr/spacemacs
@@ -35,10 +35,8 @@ Will work on both org-mode and any mode that accepts plain html."
       (forward-char -6))))
 
 (defun spacemacs//markdown-hjkl-promotion-demotion (style)
-  "Set promotion/demotiion on 'hjkl' for the given editing STYLE."
-  (when (or (eq 'vim style)
-            (and (eq 'hybrid style)
-                 hybrid-style-enable-hjkl-bindings))
+  "Set promotion/demotion on 'hjkl' for the given editing STYLE."
+  (when (spacemacs//support-hjkl-navigation-p style)
     (dolist (s '(normal insert))
       (evil-define-key s markdown-mode-map
         (kbd "M-h") 'markdown-promote

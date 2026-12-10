@@ -30,12 +30,14 @@
   - [[#protect-your-eshell-prompt][Protect your Eshell prompt]]
   - [[#fish-shell-and-ansi-term][Fish shell and ansi-term]]
   - [[#close-window-with-terminal][Close window with terminal]]
+  - [[#vterm-package-support][vterm package support]]
 - [[#eshell][Eshell]]
 - [[#key-bindings][Key bindings]]
   - [[#multi-term][Multi-term]]
   - [[#eshell-1][Eshell]]
   - [[#vterm][vterm]]
   - [[#multi-vterm][Multi-vterm]]
+  - [[#ghostel][ghostel]]
 
 * Description
 This layer configures the various shells available in Emacs.
@@ -116,6 +118,7 @@ To define the default shell you can set the layer variable =shell-default-shell=
 to the following variables:
 - =ansi-term= (default on Linux/macOS)
 - =eshell= (default on Windows)
+- =ghostel=
 - =shell=
 - =term=
 - =vterm=
@@ -266,10 +269,21 @@ layer variable to non-nil:
 
 #+BEGIN_SRC emacs-lisp
   (setq-default dotspacemacs-configuration-layers
-    '((shell :variables close-window-with-terminal t)))
+    '((shell :variables shell-close-window-with-terminal t)))
 #+END_SRC
 
 This is only applied to =term= and =ansi-term= modes.
+
+** vterm package support
+By default, the vterm and multi-vterm packages will be installed and
+configured on platforms that support it. However, this requires
+performing additional compilation steps at load or install time, and
+may require other external dependencies that may not exist on your
+machine.
+
+If you do not wish to use these packages, you can set
+=shell-enable-vterm-support= to nil to avoid installing them in the
+first place.
 
 * Eshell
 Some advanced configuration is setup for =eshell= in this layer:
@@ -286,8 +300,7 @@ Some advanced configuration is setup for =eshell= in this layer:
 - add support for auto-completion via =company= (when the =auto-completion=
   layer is installed)
 - pressing ~i~ in normal state will automatically jump to the prompt
-- color support with package ~xterm-color~ on Emacs28 and before
-- color support with built-in ~ansi-color~ by default on Emacs29 and later
+- color support with built-in ~ansi-color~~
 
 * Key bindings
 
@@ -303,6 +316,7 @@ Some advanced configuration is setup for =eshell= in this layer:
 | ~SPC a t s t~ | Toggle pop-shell with =ansi-term=                        |
 | ~SPC a t s T~ | Toggle pop-shell with =term=                             |
 | ~SPC a t s v~ | Toggle pop-shell with =vterm=                            |
+| ~SPC a t s g~ | Toggle pop-shell with =ghostel=                          |
 |---------------+----------------------------------------------------------|
 | ~SPC p '​~     | Toggle pop-shell with your default shell in project root |
 | ~SPC p "​~     | Open external terminal emulator in project root          |
@@ -361,3 +375,20 @@ For example with bash
 | ~SPC m n~              | go to next multi-vterm     |
 | ~SPC m N~ or ~SPC m p~ | go to previous multi-vterm |
 | ~SPC m r~              | rename vterm buffer        |
+| ~SPC m s~              | switch buffers by name     |
+
+** ghostel
+Ghostel is a terminal emulator powered by `libghostty`. It offers fast rendering
+and built‑in copy/Emacs navigation modes. The layer provides:
+- REPL registration (`spacemacs/register-repl 'ghostel 'ghostel`).
+- A `shell-pop` command (`make-shell-pop-command "ghostel" ghostel`).
+- Leader key `SPC a t s g` (bound to `spacemacs/shell-pop-ghostel`).
+- Toggle variable `shell-enable-ghostel-support` (default `t`).
+- Requires the system package `libghostty`.
+
+| Key binding            | Description                |
+|------------------------+----------------------------|
+| ~SPC m c~              | create a new multi-vterm   |
+| ~SPC m n~              | go to next multi-vterm     |
+| ~SPC m N~ or ~SPC m p~ | go to previous multi-vterm |
+| ~SPC m s~              | switch buffers by name     |

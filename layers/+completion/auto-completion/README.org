@@ -143,7 +143,7 @@ This feature is provided by the [[https://github.com/company-mode/company-statis
 is used. The variable has no effect when =auto-complete= is used.
 
 Beware: Sorting completion results is often done already by the
-completion backend, doing it again in company may degrate
+completion backend, doing it again in company may degrade
 performance.
 
 #+BEGIN_SRC emacs-lisp
@@ -179,7 +179,7 @@ In the file =packages.el= of the python layer:
   ;; here it is `company-anaconda'
   (setq python-packages
     '(...
-      (company-anaconda :toggle (configuration-layer/package-used-p 'company))
+      (company-anaconda :requires company)
       ...))
 
   (defun python/init-company-anaconda ()
@@ -251,6 +251,7 @@ Emacs style:
 | ~TAB~       | expand selection or select next candidate                            |
 | ~S-TAB~     | select previous candidate                                            |
 | ~RET~       | complete word, if word is already completed insert a carriage return |
+| ~C-g~       | stop completion without selecting a candidate                        |
 
 ** Yasnippet
 

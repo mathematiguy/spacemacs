@@ -1,6 +1,6 @@
-;;; packages.el --- sml Layer packages File for Spacemacs
+;;; packages.el --- sml Layer packages File for Spacemacs  -*- lexical-binding: nil; -*-
 ;;
-;; Copyright (c) 2012-2024 Sylvain Benner & Contributors
+;; Copyright (c) 2012-2025 Sylvain Benner & Contributors
 ;;
 ;; Author: Keith Simmons <keith@the-simmons.net>
 ;; URL: https://github.com/syl20bnr/spacemacs
@@ -82,7 +82,6 @@
       "sR" 'spacemacs/sml-prog-proc-send-region-and-focus
       "ss" 'run-sml
       "s=" 'spacemacs/sml-format-buffer)
-    (define-key sml-mode-map (kbd "RET") 'reindent-then-newline-and-indent)
     (define-key sml-mode-map (kbd "M-SPC") 'sml-electric-space)
     (define-key sml-mode-map (kbd "|") 'sml-electric-pipe)))
 

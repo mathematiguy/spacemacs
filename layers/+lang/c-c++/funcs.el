@@ -1,6 +1,6 @@
-;;; funcs.el --- C/C++ Layer functions File for Spacemacs
+;;; funcs.el --- C/C++ Layer functions File for Spacemacs  -*- lexical-binding: nil; -*-
 ;;
-;; Copyright (c) 2012-2024 Sylvain Benner & Contributors
+;; Copyright (c) 2012-2025 Sylvain Benner & Contributors
 ;;
 ;; Author: Sylvain Benner <sylvain.benner@gmail.com>
 ;; URL: https://github.com/syl20bnr/spacemacs
@@ -29,12 +29,14 @@
   (pcase c-c++-backend
     ('lsp-clangd (spacemacs//c-c++-setup-lsp-clangd))
     ('lsp-ccls (spacemacs//c-c++-setup-lsp-ccls))
+    ('eglot (spacemacs//c-c++-setup-eglot))
     ('rtags (spacemacs//c-c++-setup-rtags))
     ('ycmd (spacemacs//c-c++-setup-ycmd))))
 
 (defun spacemacs//c-c++-setup-company ()
   "Conditionally setup C/C++ company integration based on backend."
   (pcase c-c++-backend
+    ('eglot (spacemacs//c-c++-setup-eglot-company))
     ('rtags (spacemacs//c-c++-setup-rtags-company))
     ('ycmd (spacemacs//c-c++-setup-ycmd-company))))
 
@@ -170,6 +172,19 @@
 (defun spacemacs//c-c++-setup-lsp-dap ()
   "Setup DAP integration."
   (mapc #'require c-c++-dap-adapters))
+
+
+;; eglot
+
+(defun spacemacs//c-c++-setup-eglot ()
+  "Setup eglot backend."
+  (eglot-ensure))
+
+(defun spacemacs//c-c++-setup-eglot-company ()
+  "Setup eglot auto-completion."
+  (spacemacs|add-company-backends
+    :backends company-capf
+    :modes c-mode-common))
 
 
 ;; rtags
@@ -331,6 +346,13 @@
   "Toggle auto-newline."
   (c-toggle-auto-newline 1))
 
+(defun spacemacs//c-c++-setup-formatter-indent-line ()
+  "Setup `indent-line-function' with the formatter indent function."
+  (setq-local indent-line-function
+              `(lambda (&rest args)
+                 (or (spacemacs//c-c++-formatter-indent-line args)
+                     (apply ,(symbol-function indent-line-function) args)))))
+
 
 ;; clang
 
@@ -400,3 +422,13 @@ is non-nil."
   "Add before-save hook for c-c++-organize-includes."
   (add-hook 'before-save-hook
             #'spacemacs//c-c++-organize-includes-on-save nil t))
+
+(defun spacemacs//c-c++-formatter-indent-line (&rest _)
+  "Indent current line with `lsp-format-region' or `clang-format-region'."
+  (when-let* ((fun (cond ((bound-and-true-p lsp-mode) #'lsp-format-region)
+                         ((and (fboundp 'clang-format-region)
+                               (executable-find "clang-format"))
+                          #'clang-format-region))))
+    (call-interactively fun)
+    ;; return `t' to say "indent" been applied
+    t))

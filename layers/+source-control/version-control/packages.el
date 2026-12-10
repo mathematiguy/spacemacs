@@ -1,6 +1,6 @@
-;;; packages.el --- Source Control Layer packages File for Spacemacs
+;;; packages.el --- Source Control Layer packages File for Spacemacs  -*- lexical-binding: nil; -*-
 ;;
-;; Copyright (c) 2012-2024 Sylvain Benner & Contributors
+;; Copyright (c) 2012-2025 Sylvain Benner & Contributors
 ;;
 ;; Author: Sylvain Benner <sylvain.benner@gmail.com>
 ;; URL: https://github.com/syl20bnr/spacemacs
@@ -23,13 +23,13 @@
 (defconst version-control-packages
   '(
     browse-at-remote
-    (diff-hl            :toggle (eq 'diff-hl version-control-diff-tool))
+    (diff-hl :toggle (eq 'diff-hl version-control-diff-tool))
     diff-mode
+    evil-collection
     evil-unimpaired
     (git-gutter         :toggle (eq 'git-gutter version-control-diff-tool))
     (git-gutter-fringe  :toggle (eq 'git-gutter version-control-diff-tool))
-    (git-gutter+        :toggle (eq 'git-gutter+ version-control-diff-tool))
-    (git-gutter-fringe+ :toggle (eq 'git-gutter+ version-control-diff-tool))
+    log-edit
     (smerge-mode :location built-in)
     (vc :location built-in)))
 
@@ -38,21 +38,11 @@
     :defer t
     :commands (vc-ignore)
     :init
+    (spacemacs/set-leader-keys "gv" vc-prefix-map)
     (spacemacs/declare-prefix "gv" "version-control")
-    (spacemacs/set-leader-keys
-      "gvv" 'vc-next-action
-      "gvg" 'vc-annotate
-      "gvD" 'vc-root-diff
-      "gve" 'vc-ediff
-      "gvd" 'vc-dir
-      "gv+" 'vc-update
-      "gvi" 'vc-register
-      "gvI" 'vc-ignore
-      "gvu" 'vc-revert
-      "gvl" 'vc-print-log
-      "gvL" 'vc-print-root-log
-      "gvr" 'vc-resolve-conflicts)
     :config
+    (define-key vc-prefix-map "e" #'vc-ediff)
+    (define-key vc-prefix-map "R" #'vc-resolve-conflicts)
     (with-eval-after-load 'vc-dir
       (evilified-state-evilify-map vc-dir-mode-map
         :mode vc-dir-mode
@@ -67,6 +57,7 @@
         (kbd "<backtab>") 'vc-dir-previous-directory
         "l" 'vc-print-log
         "c" 'vc-next-action
+        "C" 'vc-dir-root-next-action
         "a" 'vc-annotate
         "r" 'vc-dir-refresh
         "E" 'vc-dir-ignore))
@@ -99,14 +90,14 @@
         :eval-after-load vc-hg))
     (with-eval-after-load 'vc-annotate
       (evilified-state-evilify-map vc-annotate-mode-map
-       :mode vc-annotate-mode
-       :bindings
-       "J" 'vc-annotate-next-revision
-       "K" 'vc-annotate-prev-revision
-       "L" 'vc-annotate-show-log-revision-at-line
-       "H" 'vc-annotate-toggle-annotation-visibility
-       "a" 'vc-annotate-revision-at-line
-       "p" 'vc-annotate-revision-previous-to-line))))
+        :mode vc-annotate-mode
+        :bindings
+        "J" 'vc-annotate-next-revision
+        "K" 'vc-annotate-prev-revision
+        "L" 'vc-annotate-show-log-revision-at-line
+        "H" 'vc-annotate-toggle-annotation-visibility
+        "a" 'vc-annotate-revision-at-line
+        "p" 'vc-annotate-revision-previous-to-line))))
 
 (defun version-control/init-diff-mode ()
   (use-package diff-mode
@@ -141,20 +132,18 @@
       ("q" nil "quit" :exit t)
       ("<escape>" nil nil :exit t))))
 
+(defun version-control/pre-init-evil-collection ()
+  (add-to-list 'spacemacs-evil-collection-allowed-list 'diff-hl))
+
 (defun version-control/init-diff-hl ()
   (use-package diff-hl
     :defer t
     :init
     (spacemacs/set-leader-keys "gv=" 'diff-hl-diff-goto-hunk)
-    (if version-control-global-margin
-        (progn
-          (add-hook 'magit-post-refresh-hook 'diff-hl-magit-post-refresh)
-          (run-with-idle-timer 1 nil 'global-diff-hl-mode))
-      (run-with-idle-timer 1 nil 'diff-hl-margin-mode))
-    :config
-    (spacemacs|do-after-display-system-init
-     (setq diff-hl-side (if (eq version-control-diff-side 'left)
-                            'left 'right)))))
+    (setq diff-hl-side (if (eq version-control-diff-side 'left)
+                           'left 'right))
+    (add-hook 'magit-post-refresh-hook 'diff-hl-magit-post-refresh)
+    (run-with-idle-timer 1 nil 'global-diff-hl-mode)))
 
 (defun version-control/post-init-evil-unimpaired ()
   (define-key evil-normal-state-map (kbd "[ h") 'spacemacs/vcs-previous-hunk)
@@ -165,7 +154,7 @@
     :defer t
     :init
     ;; If you enable global minor mode
-    (when version-control-global-margin
+    (when version-control-margin
       (run-with-idle-timer 1 nil 'global-git-gutter-mode))
     (setq git-gutter:update-interval 2
           git-gutter:modified-sign " "
@@ -188,65 +177,30 @@
     :defer t
     :init
     (spacemacs|do-after-display-system-init
-     (with-eval-after-load 'git-gutter
-       (require 'git-gutter-fringe)))
+      (with-eval-after-load 'git-gutter
+        (require 'git-gutter-fringe)))
     (setq git-gutter-fr:side (if (eq version-control-diff-side 'left)
                                  'left-fringe 'right-fringe))))
 
-(defun version-control/init-git-gutter+ ()
-  (use-package git-gutter+
-    :if (eq version-control-diff-tool 'git-gutter+)
+(defun version-control/init-log-edit ()
+  (use-package log-edit
     :defer t
-    :init
-    ;; If you enable global minor mode
-    (when version-control-global-margin
-      (add-hook 'magit-pre-refresh-hook
-                #'spacemacs//git-gutter+-refresh-in-all-buffers)
-      (run-with-idle-timer 1 nil 'global-git-gutter+-mode))
-    (setq
-     git-gutter+-modified-sign " "
-     git-gutter+-added-sign "+"
-     git-gutter+-deleted-sign "-"
-     git-gutter+-diff-option "-w"
-     git-gutter+-hide-gutter t)
-    ;; identify magit changes
     :config
-    (spacemacs|hide-lighter git-gutter+-mode)
-    ;; Do not activate git-gutter in pdf-view-mode, see #15106
-    (when (configuration-layer/layer-used-p 'pdf)
-      (add-to-list 'git-gutter+-disabled-modes 'pdf-view-mode))))
+    (spacemacs/set-leader-keys-for-major-mode 'log-edit-mode
+      "," #'log-edit-done
+      "c" #'log-edit-done
+      "a" #'log-edit-kill-buffer
+      "k" #'log-edit-kill-buffer
 
-(defun version-control/init-git-gutter-fringe+ ()
-  (use-package git-gutter-fringe+
-    :defer t
-    :init
-    (spacemacs|do-after-display-system-init
-     (with-eval-after-load 'git-gutter+
-       (require 'git-gutter-fringe+)))
-    (setq git-gutter-fr+-side (if (eq version-control-diff-side 'left)
-                                  'left-fringe 'right-fringe))
-    :config
-    ;; custom graphics that works nice with half-width fringes
-    (fringe-helper-define 'git-gutter-fr+-added nil
-      "..X...."
-      "..X...."
-      "XXXXX.."
-      "..X...."
-      "..X....")
-
-    (fringe-helper-define 'git-gutter-fr+-deleted nil
-      "......."
-      "......."
-      "XXXXX.."
-      "......."
-      ".......")
-
-    (fringe-helper-define 'git-gutter-fr+-modified nil
-      "..X...."
-      ".XXX..."
-      "XX.XX.."
-      ".XXX..."
-      "..X....")))
+      "d" #'log-edit-show-diff
+      "f" #'log-edit-show-files
+      "w" #'log-edit-generate-changelog-from-diff)
+    ;; FIXME: `spacemacs/inherit-leader-keys-from-parent-mode' should not be
+    ;; required; leader keys should just be inherited by default.
+    (with-eval-after-load 'vc-git
+      (spacemacs/inherit-leader-keys-from-parent-mode 'vc-git-log-edit-mode))
+    (with-eval-after-load 'vc-hg
+      (spacemacs/inherit-leader-keys-from-parent-mode 'vc-hg-log-edit-mode))))
 
 (defun version-control/init-smerge-mode ()
   (use-package smerge-mode
@@ -261,9 +215,9 @@
  Movement^^^^             Merge Action^^      Diff^^            Other
  -------------------^^^^  ----------------^^  --------------^^  -------------------------------^^
  [_n_]^^   next conflict  [_u_] keep upper    [_<_] base/upper  [_C_] combine curr/next conflicts
- [_N_/_p_] prev conflict  [_b_] keep base     [_=_] upper/lower [_U_] undo
- [_j_]^^   next line      [_l_] keep lower    [_>_] base/lower  [_q_] quit
- [_k_]^^   prev line      [_a_] keep all      [_r_] refine
+ [_N_/_p_] prev conflict  [_b_] keep base     [_=_] upper/lower [_s_] swap upper/lower
+ [_j_]^^   next line      [_l_] keep lower    [_>_] base/lower  [_U_] undo
+ [_k_]^^   prev line      [_a_] keep all      [_r_] refine      [_q_] quit
  ^^^^                     [_c_] keep current  [_e_] ediff       [_?_] toggle help
  ^^^^                     [_K_] kill current")
     (spacemacs|define-transient-state smerge
@@ -288,6 +242,8 @@
       ("l" smerge-keep-lower)
       ("u" smerge-keep-upper)
       ("c" smerge-keep-current)
+      ("K" smerge-kill-current)
+      ("s" smerge-swap)
       ;; diff
       ("<" smerge-diff-base-mine)
       ("=" smerge-diff-mine-other)
@@ -296,7 +252,6 @@
       ("e" smerge-ediff :exit t)
       ;; other
       ("C" smerge-combine-with-next)
-      ("K" smerge-kill-current)
       ("U" evil-undo)
       ("q" nil :exit t)
       ("?" spacemacs//smerge-ts-toggle-hint))))

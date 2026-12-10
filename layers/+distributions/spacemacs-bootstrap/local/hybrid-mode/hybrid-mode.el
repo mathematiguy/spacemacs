@@ -1,6 +1,6 @@
-;;; hybrid-mode.el --- Put one foot in the church of Emacs
+;;; hybrid-mode.el --- Put one foot in the church of Emacs  -*- lexical-binding: t; -*-
 
-;; Copyright (c) 2012-2024 Sylvain Benner & Contributors
+;; Copyright (c) 2012-2025 Sylvain Benner & Contributors
 ;;
 ;; Authors: Justin Burkett <justin@burkett.cc>
 ;;          Chris Ewald <chrisewald@gmail.com>
@@ -32,33 +32,25 @@
 (require 'evil)
 
 ;;;###autoload
-(defcustom hybrid-style-default-state
-  (spacemacs|dotspacemacs-backward-compatibility
-   hybrid-mode-default-state normal)
+(defcustom hybrid-style-default-state 'normal
   "Value of `evil-default-state' for hybrid-mode."
   :group 'spacemacs
   :type 'symbol)
 
 ;;;###autoload
-(defcustom hybrid-style-enable-hjkl-bindings
-  (spacemacs|dotspacemacs-backward-compatibility
-   hybrid-mode-enable-hjkl-bindings nil)
+(defcustom hybrid-style-enable-hjkl-bindings nil
   "If non-nil then packages configuration should enable hjkl navigation."
   :group 'spacemacs
   :type 'boolean)
 
 ;;;###autoload
-(defcustom hybrid-style-enable-evilified-state
-  (spacemacs|dotspacemacs-backward-compatibility
-   hybrid-mode-enable-evilified-state t)
+(defcustom hybrid-style-enable-evilified-state t
   "If non-nil then evilified states is enabled in buffer supporting it."
   :group 'spacemacs
   :type 'boolean)
 
 ;;;###autoload
-(defcustom hybrid-style-use-evil-search-module
-  (spacemacs|dotspacemacs-backward-compatibility
-   hybrid-mode-use-evil-search-module nil)
+(defcustom hybrid-style-use-evil-search-module nil
   "If non-nil then use evil own search module which is closer to Vim search
 behavior (for instance it support C-r pasting)."
   :group 'spacemacs
@@ -162,6 +154,7 @@ behavior (for instance it support C-r pasting)."
   (dolist (buffer (buffer-list))
     (with-current-buffer buffer
       (cond
+       ((not evil-local-mode))
        ((eq 'hybrid style)
         (if (memq major-mode evil-evilified-state-modes)
             (evil-evilified-state)
@@ -175,3 +168,4 @@ behavior (for instance it support C-r pasting)."
          (t (evil-normal-state))))))))
 
 (provide 'hybrid-mode)
+;;; hybrid-mode.el ends here

@@ -1,6 +1,6 @@
-;;; packages.el --- Treemacs Layer packages File for Spacemacs
+;;; packages.el --- Treemacs Layer packages File for Spacemacs  -*- lexical-binding: nil; -*-
 ;;
-;; Copyright (c) 2012-2024 Sylvain Benner & Contributors
+;; Copyright (c) 2012-2025 Sylvain Benner & Contributors
 ;;
 ;; Author: Alexander Miller <alexanderm@web.de>
 ;;         Hong Xu <hong@topbug.net>
@@ -87,12 +87,16 @@
         (treemacs-git-mode treemacs-use-git-mode)
       (treemacs-git-mode -1))
     (add-to-list 'spacemacs-window-split-ignore-prefixes
-                 treemacs--buffer-name-prefix)))
+                 (if (boundp 'treemacs-buffer-name-prefix)
+                     treemacs-buffer-name-prefix
+                   treemacs--buffer-name-prefix))
+    (add-hook 'window-size-change-functions #'spacemacs/treemacs-on-frame-resize)
+    (advice-add 'treemacs :before #'spacemacs/treemacs-manual-open)
+    (advice-add 'treemacs-select-window :before #'spacemacs/treemacs-manual-open)))
 
 (defun treemacs/init-treemacs-evil ()
   (use-package treemacs-evil
-    :after treemacs
-    :if (memq dotspacemacs-editing-style '(vim hybrid))))
+    :after treemacs))
 
 (defun treemacs/init-treemacs-projectile ()
   (use-package treemacs-projectile
@@ -112,7 +116,6 @@
 
 (defun treemacs/init-treemacs-all-the-icons ()
   (use-package treemacs-all-the-icons
-    :if treemacs-use-all-the-icons-theme
     :hook ((treemacs-mode dired-mode) . (lambda () (treemacs-load-theme 'all-the-icons)))))
 
 (defun treemacs/pre-init-winum ()
@@ -122,7 +125,7 @@
       (when (configuration-layer/package-used-p 'winum)
         ;; `0', `M-0' and `C-x w 0' are bound to `winum-select-window-0-or-10'
         (define-key winum-keymap
-          [remap winum-select-window-0-or-10] #'treemacs-select-window)
+                    [remap winum-select-window-0-or-10] #'treemacs-select-window)
         ;; replace the which-key name
         (push '((nil . "winum-select-window-0-or-10") .
                 (nil . "treemacs-select-window"))
@@ -131,7 +134,9 @@
           (dolist (n (number-sequence 1 5))
             (add-to-list 'winum-ignored-buffers
                          (format "%sFramebuffer-%s*"
-                                 treemacs--buffer-name-prefix n))))))))
+                                 (if (boundp 'treemacs-buffer-name-prefix)
+                                     treemacs-buffer-name-prefix
+                                   treemacs--buffer-name-prefix) n))))))))
 
 (defun treemacs/init-treemacs-magit ()
   (use-package treemacs-magit

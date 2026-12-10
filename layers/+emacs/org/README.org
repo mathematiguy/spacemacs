@@ -39,6 +39,7 @@
   - [[#transclusion-support][Transclusion support]]
   - [[#verb-support][Verb support]]
   - [[#asciidoc-support][AsciiDoc support]]
+  - [[#mermaid-support][Mermaid support]]
   - [[#spacemacs-layout-integration][Spacemacs layout integration]]
 - [[#key-bindings][Key bindings]]
   - [[#starting-org-mode][Starting org-mode]]
@@ -60,7 +61,7 @@
   - [[#pomodoro][Pomodoro]]
   - [[#presentation][Presentation]]
   - [[#helm-org-rifle][Helm-org-rifle]]
-  - [[#org-projectile][Org-projectile]]
+  - [[#org-project-capture][Org-project-capture]]
   - [[#org-journal][Org-journal]]
   - [[#org-brain][Org-brain]]
     - [[#application-bindings][Application bindings]]
@@ -71,6 +72,7 @@
     - [[#verb-mode-bindings][Verb-mode bindings]]
     - [[#verb-response-body-mode-bindings][Verb-response-body-mode bindings]]
     - [[#verb-response-headers-mode-bindings][Verb-response-headers-mode bindings]]
+  - [[#org-modern][Org-modern]]
   - [[#org-roam][Org-roam]]
   - [[#transclusion][Transclusion]]
 
@@ -83,7 +85,7 @@ This layer enables [[http://orgmode.org/][org mode]] for Spacemacs.
 - A [[https://cirillocompany.de/pages/pomodoro-technique][pomodoro method]] integration via [[https://github.com/lolownia/org-pomodoro][org-pomodoro]]
 - Presentation mode via [[https://github.com/rlister/org-present][org-present]]
 - Insertion of images via [[https://github.com/abo-abo/org-download][org-download]]
-- Project-specific TODOs via [[https://github.com/IvanMalison/org-projectile][org-projectile]]
+- Project-specific TODOs via [[https://github.com/colonelpanic8/org-project-capture][org-project-capture]]
 - Easy insert of URLs from clipboard with org format via [[https://github.com/rexim/org-cliplink][org-cliplink]]
 - Rich insert of code (into a source block with highlighting, and a link) from other buffers via [[https://github.com/unhammer/org-rich-yank][org-rich-yank]]
 - Pixel-perfect visual alignment for Org and Markdown tables via [[https://github.com/casouri/valign][valign]]
@@ -430,14 +432,25 @@ You can disable the fancy bullets entirely by adding =org-superstar= to =dotspac
 #+END_SRC
 
 ** Project support
-Set the layer variable =org-projectile-file= to the filename where you want to
+Set the layer variable =org-project-capture-projects-file= to the filename where you want to
 store project-specific TODOs. If this is an absolute path, all todos will be
 stored in the same file (organized by project), whereas if it is just a single
 filename, todos will be stored in each project root.
 
+We currently only support =org-projectile= as backend as it supports more features than
+the build in =project.el= alternative.
+
 #+BEGIN_SRC emacs-lisp
   (setq-default dotspacemacs-configuration-layers
-    '((org :variables org-projectile-file "TODOs.org")))
+    '((org :variables org-project-capture-projects-file "TODOs.org")))
+#+END_SRC
+
+You can also pass a function as `org-project-capture-projects-file`. This allows you to
+set file name based on project
+
+#+BEGIN_SRC emacs-lisp
+  (setq-default dotspacemacs-configuration-layers
+    '((org :variables org-project-capture-projects-file '(lambda (arg) (concat (projectile-project-name) ".org")))))
 #+END_SRC
 
 The TODO files are not added to the agenda automatically. You can do this with
@@ -445,11 +458,11 @@ the following snippet.
 
 #+BEGIN_SRC emacs-lisp
   (with-eval-after-load 'org-agenda
-    (require 'org-projectile)
+    (require 'org-project-capture)
     (mapcar '(lambda (file)
                    (when (file-exists-p file)
                      (push file org-agenda-files)))
-            (org-projectile-todo-files)))
+            (org-project-capture-projects-file)))
 #+END_SRC
 
 ** Org-brain support
@@ -545,6 +558,10 @@ Set the variable =org-enable-valign= to =t=:
 
 [[https://github.com/casouri/valign#valignel][Known problem: Rendering large tables (≥100 lines) is laggy.]]
 
+Valign and org-modern (below) both provide visual enhancements for org
+tables (if =org-modern-table= is non-nil), and they are not compatible
+with each other.
+
 ** Org-modern support
 [[https://github.com/minad/org-modern][org-modern]] beautifies org files with many visual enhancements.
 It toggles visibility of some markers, changes faces of common elements and just "modernizes" the visual appearance.
@@ -555,7 +572,15 @@ To enable it by default, set the =org-enable-modern-support= to =t=:
    '((org :variables org-enable-modern-support t)))
 #+END_SRC
 
-To toggle its features, either call ~M-x org-modern-mode~ or ~ESC , T m~.
+To toggle its features in the current buffer, press either ~M-x
+org-modern-mode~ or ~, T m~.
+
+To toggle its features in all org buffers (and agenda buffers), press
+either ~M-x global-org-modern-mode~ or ~, T M~.
+
+Org-modern and valign (above) both provide visual enhancements for org
+tables (if =org-modern-table= is non-nil), and they are not compatible
+with each other.
 
 ** Org-appear support
 To install [[https://github.com/awth13/org-appear][org-appear]], which toggles visibility of emphasis markers, links, subscripts, and superscripts in org mode, set the =org-enable-appear-support= to =t=:
@@ -594,6 +619,27 @@ variable =org-enable-asciidoc-support= to =t=.
   (setq-default dotspacemacs-configuration-layers
     '((org :variables org-enable-asciidoc-support t)))
 #+END_SRC
+
+** Mermaid support
+To enable Mermaid diagram support in Org mode, set the variable
+=org-enable-mermaid-support= to =t= (this will automatically enable
+the [[https://github.com/syl20bnr/spacemacs/blob/develop/layers/+lang/mermaid/README.org][Mermaid layer]]).
+
+#+BEGIN_SRC emacs-lisp
+  (setq-default dotspacemacs-configuration-layers '(
+    (org :variables org-enable-mermaid-support t)))
+#+END_SRC
+
+With this feature enabled, you can use Mermaid diagrams in Org mode source blocks:
+
+#+BEGIN_SRC mermaid
+  graph TD
+      A[Client] --> B[Load Balancer]
+      B --> C[Server1]
+      B --> D[Server2]
+#+END_SRC
+
+This will render the diagram directly in your Org buffer when you evaluate the source block with ~SPC m b e~ or ~SPC m b b~.
 
 ** Spacemacs layout integration
 A [[https://github.com/syl20bnr/spacemacs/blob/develop/doc/DOCUMENTATION.org#layouts-and-workspaces][Spacemacs custom layout]] =@Org= is defined by the layer and accessible via =SPC l o=. The startup behavior can be customized with the following layer variables:
@@ -692,7 +738,7 @@ for some of the most frequently used commands
 
 | Key binding   | Description                                       |
 |---------------+---------------------------------------------------|
-| ~M-RET M-RET~ | org-meta-return (dwim retrun)                     |
+| ~M-RET M-RET~ | org-meta-return (dwim return)                     |
 | ~M-h/l~       | org-meta-left/right (e.g. promote/demote heading) |
 
 *Normal state*
@@ -815,7 +861,7 @@ are also available.
 
 ** Babel / Source Blocks
 Besides the key bindings mentioned here it is recommended to use the
-[[https://develop.spacemacs.org/layers/+completion/auto-completion/README.html][auto-completion layer]] and its [[https://develop.spacemacs.org/layers/+completion/auto-completion/README.html#yasnippet][yasnippet key bindings]] in particular.
+[[https://spacemacs.org/layers/+completion/auto-completion/README.html][auto-completion layer]] and its [[https://spacemacs.org/layers/+completion/auto-completion/README.html#yasnippet][yasnippet key bindings]] in particular.
 
 | Key binding | Description                              |
 |-------------+------------------------------------------|
@@ -919,6 +965,7 @@ The evilified org agenda supports the following bindings:
 | ~SPC m i P~          | org-agenda-priority               |
 | ~SPC m i t~          | org-agenda-set-tags               |
 | ~SPC m s r~          | org-agenda-refile                 |
+| ~t~ or ~SPC m T T~   | org-agenda-todo                   |
 | ~M-j~                | next item                         |
 | ~M-k~                | previous item                     |
 | ~M-h~                | earlier view                      |
@@ -928,12 +975,13 @@ The evilified org agenda supports the following bindings:
 | ~C-v~                | change view                       |
 | ~RET~                | org-agenda-goto                   |
 | ~M-RET~              | org-agenda-show-and-scroll-up     |
+| ~s~                  | org-save-all-org-buffers          |
 
 *** Org agenda transient state
 Use ~SPC m .~, ~M-SPC~ or ~s-M-SPC~ in an org agenda buffer to activate its
 transient state. The transient state aims to list the most useful org agenda
 commands and visually organize them by category. The commands associated with
-each binding are listed bellow.
+each binding are listed below.
 
 | Key binding | Description         | Command                           |
 |-------------+---------------------+-----------------------------------|
@@ -1025,7 +1073,7 @@ org-present must be activated explicitly by typing: ~SPC SPC org-present~
 |-------------+--------------------------------------------|
 | ~SPC a o /~ | Search org files for keywords and headings |
 
-** Org-projectile
+** Org-project-capture
 
 | Key binding       | Description                                             |
 |-------------------+---------------------------------------------------------|
@@ -1157,6 +1205,13 @@ Key binding prefixes:
 | Key binding | Description                                         |
 |-------------+-----------------------------------------------------|
 | ~SPC m r q~ | Kill current response headers buffer and its window |
+
+** Org-modern
+
+| Key binding | Description                                         |
+|-------------+-----------------------------------------------------|
+| ~SPC m T m~ | Toggle org-modern in current buffer                 |
+| ~SPC m T M~ | Toggle org-modern in all org and org agenda buffers |
 
 ** Org-roam
 Key binding prefixes:

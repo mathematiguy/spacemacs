@@ -1,6 +1,6 @@
-;;; funcs.el --- Spacemacs Purpose Layer functions File
+;;; funcs.el --- Spacemacs Purpose Layer functions File  -*- lexical-binding: nil; -*-
 ;;
-;; Copyright (c) 2012-2024 Sylvain Benner & Contributors
+;; Copyright (c) 2012-2025 Sylvain Benner & Contributors
 ;;
 ;; Author: Bar Magal
 ;; URL: https://github.com/syl20bnr/spacemacs
@@ -76,7 +76,7 @@ windows correctly."
 
 (defun spacemacs/window-purpose-sync-popwin ()
   "Synchronize window-purpose layer with popwin.
-Enable or disable advices to popwin, according to the state of `purpose-mode'."
+Enable or disable advice to popwin, according to the state of `purpose-mode'."
   (require 'window-purpose)
   (if purpose-mode
       (progn

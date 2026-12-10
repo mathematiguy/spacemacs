@@ -8,6 +8,8 @@
   - [[#rcirc][RCIRC]]
   - [[#slack][Slack]]
 - [[#checkers][Checkers]]
+  - [[#harper][Harper]]
+  - [[#languagetool][LanguageTool]]
   - [[#spell-checking][Spell Checking]]
   - [[#syntax-checking][Syntax Checking]]
 - [[#completion][Completion]]
@@ -21,6 +23,7 @@
   - [[#mu4e][Mu4e]]
   - [[#notmuch][Notmuch]]
 - [[#emacs][Emacs]]
+  - [[#amx][Amx]]
   - [[#better-defaults][Better Defaults]]
   - [[#helpful][Helpful]]
   - [[#ibuffer][IBuffer]]
@@ -28,7 +31,6 @@
   - [[#outshine][Outshine]]
   - [[#quickurl][Quickurl]]
   - [[#semantic][Semantic]]
-  - [[#smex][Smex]]
   - [[#tabs][Tabs]]
   - [[#typography][Typography]]
 - [[#file-trees][File trees]]
@@ -47,6 +49,7 @@
   - [[#keyboard-layout][Keyboard-layout]]
 - [[#miscellaneous][Miscellaneous]]
   - [[#copy-as-format][Copy-as-format]]
+  - [[#denote][Denote]]
   - [[#dtrt-indent][Dtrt-indent]]
   - [[#ietf][Ietf]]
   - [[#multiple-cursors][Multiple-cursors]]
@@ -96,6 +99,7 @@
       - [[#jsonnet][Jsonnet]]
       - [[#latex][LaTeX]]
       - [[#markdown][Markdown]]
+      - [[#mermaid][Mermaid]]
       - [[#plantuml][Plantuml]]
       - [[#restructuredtext][ReStructuredText]]
       - [[#semantic-web][Semantic Web]]
@@ -190,8 +194,6 @@
   - [[#epub][Epub]]
   - [[#pdf][PDF]]
   - [[#speed-reading][Speed Reading]]
-- [[#readmeorg-files-that-need-proper-tags][README.org files that need proper tags]]
-  - [[#languagetool][LanguageTool]]
 - [[#source-control][Source control]]
   - [[#git][Git]]
   - [[#perforce][Perforce]]
@@ -209,12 +211,15 @@
   - [[#themes-megapack][Themes Megapack]]
   - [[#theming][Theming]]
 - [[#tools][Tools]]
+  - [[#aider-layer][Aider Layer]]
   - [[#ansible][Ansible]]
   - [[#apache][Apache]]
   - [[#bm][Bm]]
   - [[#cfengine][CFEngine]]
   - [[#chrome][Chrome]]
+  - [[#claude-code-layer][Claude Code Layer]]
   - [[#cmake][CMake]]
+  - [[#codex-layer][Codex Layer]]
   - [[#command-log][Command-log]]
   - [[#dap][DAP]]
   - [[#debug][Debug]]
@@ -227,6 +232,7 @@
   - [[#geolocation][Geolocation]]
   - [[#imenu-list][Imenu-list]]
   - [[#import-js][Import-js]]
+  - [[#just][Just]]
   - [[#kubernetes][Kubernetes]]
   - [[#lsp][LSP]]
   - [[#meson][Meson]]
@@ -270,7 +276,6 @@
   - [[#layer-for-reddit][Layer for reddit]]
   - [[#lobsters][Lobsters]]
   - [[#openai][OpenAI]]
-  - [[#pocket][Pocket]]
   - [[#search-engine][Search Engine]]
   - [[#streamlink][Streamlink]]
   - [[#twitch][Twitch]]
@@ -284,7 +289,7 @@ THIS FILE IS AUTO-GENERATED!
 Don't edit it directly. See [[https://github.com/syl20bnr/spacemacs/blob/develop/CONTRIBUTING.org#readmeorg-tags]["README.org tags" section of CONTRIBUTING.org for the instructions]].
 
 This is an overview of Spacemacs configuration layers. For information about
-configuration layer development see [[https://develop.spacemacs.org/doc/LAYERS.html][Configuration layers development]].
+configuration layer development see [[https://spacemacs.org/doc/LAYERS.html][Configuration layers development]].
 
 * Chats
 ** ERC
@@ -341,6 +346,33 @@ Features:
 - Notifications with [[https://github.com/jwiegley/alert][alert.el]]
 
 * Checkers
+** Harper
+[[file:+checkers/harper/README.org][+checkers/harper/README.org]]
+
+This layer provides grammar and spell checking using [[https://github.com/Automattic/harper][Harper]], an offline,
+privacy-first grammar checker written in Rust. It integrates with =lsp-mode= as
+an *add-on* language server so that =harper-ls= runs in the same buffer as the
+primary language server (e.g. =clangd= for C/C++), giving IDE-like grammar and
+spelling diagnostics for comments and prose alongside the compiler's own
+diagnostics.
+
+Features:
+- Fast, on-device grammar and spell checking without network calls.
+- Runs =harper-ls= in the same buffer as the primary LSP server (e.g. =clangd=)
+  thanks to lsp-mode's add-on client support.
+- Rich diagnostics via lsp-mode (surfaced through flycheck or flymake), aggregated from all attached servers.
+- Simple toggle to enable/disable Harper per major mode.
+- Customizable binary path and arguments.
+
+** LanguageTool
+[[file:+checkers/languagetool/README.org][+checkers/languagetool/README.org]]
+
+This layer adds grammar checking using [[https://www.languagetool.org/][LanguageTool]]. LanguageTool will use the
+language set using ~SPC S d~ if the =spell-checking= layer is enabled.
+
+Features:
+- Spelling and grammar checking
+
 ** Spell Checking
 [[file:+checkers/spell-checking/README.org][+checkers/spell-checking/README.org]]
 
@@ -378,7 +410,7 @@ Features:
 [[file:+completion/compleseus/README.org][+completion/compleseus/README.org]]
 
 This layer implements completion provided by combining the following packages:
-- =selectrum= or =vertico=: vertical completion user interface
+- =vertico=: vertical completion user interface
 - =consult=: useful commands using ~completing-read~
 - =embark=: provides minibuffer actions
 - =marginalia=: annotations to completion candidates
@@ -404,7 +436,6 @@ Mastering your choice of completion system will make you a Spacemacs power user.
 Features:
 - Project wide =grep= like text search via =helm-dir-smart-do-search=
 - Project wide text replacements using =helm-edit-mode=
-- Buffer wide dynamic text search via =helm-swoop=
 - Fuzzy matching for most =helm-sources=
 - Detailed configuration parameters for helms appearance
 - Intuitive =transient state=
@@ -477,6 +508,14 @@ Features:
 - Email tagging
 
 * Emacs
+** Amx
+[[file:+emacs/amx/README.org][+emacs/amx/README.org]]
+
+This layer provides a more traditional alternative to =helm-M-x= based on =ido=.
+
+Features:
+- Provides an alternative way for =helm-M-x= based on =ido= and [[https://github.com/DarwinAwardWinner/amx][amx]]
+
 ** Better Defaults
 [[file:+emacs/better-defaults/README.org][+emacs/better-defaults/README.org]]
 
@@ -526,7 +565,7 @@ Features:
 - A [[https://cirillocompany.de/pages/pomodoro-technique][pomodoro method]] integration via [[https://github.com/lolownia/org-pomodoro][org-pomodoro]]
 - Presentation mode via [[https://github.com/rlister/org-present][org-present]]
 - Insertion of images via [[https://github.com/abo-abo/org-download][org-download]]
-- Project-specific TODOs via [[https://github.com/IvanMalison/org-projectile][org-projectile]]
+- Project-specific TODOs via [[https://github.com/colonelpanic8/org-project-capture][org-project-capture]]
 - Easy insert of URLs from clipboard with org format via [[https://github.com/rexim/org-cliplink][org-cliplink]]
 - Rich insert of code (into a source block with highlighting, and a link) from other buffers via [[https://github.com/unhammer/org-rich-yank][org-rich-yank]]
 - Pixel-perfect visual alignment for Org and Markdown tables via [[https://github.com/casouri/valign][valign]]
@@ -571,20 +610,10 @@ language, instead of plain text structure. Semantic is the core of CEDET.
 
 Features:
 - Display function or variable definition at the bottom.
-- Display current function cursor is in at the top. See
-  [[https://github.com/tuhdo/semantic-stickyfunc-enhance][this page]] for demos in some programming languages.
 - Support common C/C++ refactoring with [[https://github.com/tuhdo/semantic-refactor][semantic-refactor]]. See
   [[https://github.com/tuhdo/semantic-refactor/blob/master/srefactor-demos/demos.org][this page]] for demonstration of refactoring features.
 - Support Lisp source code formatting with [[https://github.com/tuhdo/semantic-refactor][semantic-refactor]]. See
   [[https://github.com/tuhdo/semantic-refactor/blob/master/srefactor-demos/demos-elisp.org][this page]] for demonstration of Lisp formatting features.
-
-** Smex
-[[file:+emacs/smex/README.org][+emacs/smex/README.org]]
-
-This layer provides a more traditional alternative to =helm-M-x= based on =ido=.
-
-Features:
-- Provides an alternative way for =helm-M-x= based on =ido= and [[https://github.com/nonsequitur/smex][smex]]
 
 ** Tabs
 [[file:+emacs/tabs/README.org][+emacs/tabs/README.org]]
@@ -760,6 +789,16 @@ This layer adds support for [[https://github.com/sshaw/copy-as-format][copy-as-f
 Features:
 - Function to copy buffer locations as GitHub/Slack/JIRA/HipChat/... formatted code
 
+** Denote
+[[file:+misc/denote/README.org][+misc/denote/README.org]]
+
+Adds the [[https://protesilaos.com/emacs/denote][denote package]] and related tools for note taking.
+
+Features:
+- Simple notes for Emacs with an efficient file-naming scheme
+- List and filter notes in a tabulated view using =denote-menu=
+- Consult notes via =consult-denote= if the =compleseus= layer is active
+
 ** Dtrt-indent
 [[file:+misc/dtrt-indent/README.org][+misc/dtrt-indent/README.org]]
 
@@ -840,15 +879,14 @@ Features:
   - cus-edit
   - dired
   - dired-x
-  - display-line-numbers (only in Emacs 26.x and newer)
+  - display-line-numbers
   - electric-indent-mode
-  - easypg
   - ediff
   - eldoc
   - hi-lock
+  - image-dired
   - image-mode
   - imenu
-  - occur-mode
   - package-menu
   - page-break-lines
   - process-menu
@@ -863,6 +901,7 @@ Features:
   - visual-line-mode
   - whitespace
   - winner
+  - xref
   - zone
 
 ** Spacemacs-editing
@@ -893,8 +932,8 @@ Features:
 - Support for sorting (press ~s~) via [[https://gitlab.com/xuhdev/dired-quick-sort][=dired-quick-sort=]]
 - Support for [[https://github.com/PythonNut/evil-easymotion][=evil-easymotion=]] if the editing style is =vim= or =hybrid=.
 - Support for cycling between multi line block styles via [[https://github.com/IvanMalison/multi-line/][=multi-line=]].
-- Support for editing strings inplace via [[https://github.com/magnars/string-edit.el][=string-edit=]]
-- Presents undo history as a tree via [[https://gitlab.com/tsc25/undo-tree/-/blob/master/undo-tree.el][=undo-tree=]]
+- Support for editing strings inplace via [[https://github.com/magnars/string-edit.el][=string-edit=]].
+- Presents undo history as a tree via [[https://github.com/casouri/vundo][=vundo=]] or [[https://gitlab.com/tsc25/undo-tree/-/blob/master/undo-tree.el][=undo-tree=]].
 
 ** Spacemacs-editing-visual
 [[file:+spacemacs/spacemacs-editing-visual/README.org][+spacemacs/spacemacs-editing-visual/README.org]]
@@ -1002,6 +1041,7 @@ Features:
 - Support for =paradox= a modern emacs package manager
 - Shortcuts for restarting =emacs=
 - Shortcuts for easily switching between windows
+- Adds cycling functionality to some commands (see =dotspacemacs-enable-cycling=)
 
 ** Spacemacs-org
 [[file:+spacemacs/spacemacs-org/README.org][+spacemacs/spacemacs-org/README.org]]
@@ -1053,7 +1093,7 @@ Features:
 - Automatic colorization of compilation buffers via =ansi-colors=.
 - Support for resuming the last layout when starting Spacemacs via =desktop=.
 - Support for showing a thin vertical line to indicate the fill column
-  via =fill-column-indicator=.
+  via =display-fill-column-indicator=.
 - Automatic highlighting of =TODO-tags= in programming and text modes
   via =hl-todo=.
 - Support for temporary windows which close automatically via =popwin=.
@@ -1286,7 +1326,7 @@ This layer adds support for the [[https://fountain.io/][fountain]] screenwriting
 
 Features:
 - Fountain files support via [[https://github.com/rnkn/fountain-mode/][fountain-mode]]
-- Confortable writing layout via [[https://github.com/rnkn/olivetti/][olivetti-mode]]
+- Comfortable writing layout via [[https://github.com/rnkn/olivetti/][olivetti-mode]]
 
 **** Graphviz
 [[file:+lang/graphviz/README.org][+lang/graphviz/README.org]]
@@ -1363,6 +1403,30 @@ Features:
 - Completion of Emojis using [[https://github.com/dunn/company-emoji][company-emoji]] (still needs a way of showing, either
   using the =emoji= layer or having a proper font) :clap:
 
+**** Mermaid
+[[file:+lang/mermaid/README.org][+lang/mermaid/README.org]]
+
+This layer adds support for [[https://mermaid.js.org/][Mermaid]] diagrams to Spacemacs. Mermaid is
+a JavaScript-based diagramming and charting tool that renders
+Markdown-inspired text definitions to create and display diagrams.
+
+For help with how to use Mermaid, see the [[https://mermaid.js.org/intro/getting-started][reference guide]].
+
+The official file extension supported by this layer is =.mmd=. If you want something else,
+set it in your =user-config= function of your =~/.spacemacs= file.
+
+For example, the following diagram can be defined as follows:
+
+#+BEGIN_SRC mermaid
+  sequenceDiagram
+      Server<<->>Client: Hello
+#+END_SRC
+
+Features:
+- Syntax highlighting for Mermaid files (with .mmd extension)
+- Diagram preview on region/buffer/file
+- Key bindings for compiling and changing output types
+
 **** Plantuml
 [[file:+lang/plantuml/README.org][+lang/plantuml/README.org]]
 
@@ -1380,7 +1444,7 @@ For example, the following diagram can be defined as follows:
   @startuml
   JAremko->robbyoconnor : I think the docs can benefit from some kind of illustration
   JAremko<-robbyoconnor : I'm too lazy -- I have actual work to do. I link to the docs. If you can write me a diagram in plantuml, I'll gladly compile and add it.
-  JAremko->robbyoconnor : *gives ths diagram*
+  JAremko->robbyoconnor : *gives this diagram*
   robbyoconnor<-JAremko : *robbyoconnor adds it and JAremko is happy*
   ...
   robbyoconnor->theOtherPerson : And they thinks it's funny? Yup, they definitely finds it funny. Right?
@@ -1520,7 +1584,7 @@ This layer adds support for the [[https://coq.inria.fr/][Coq]] proof assistant (
 Features:
 - Syntax highlighting
 - Syntax-checking
-- Auto-completion (requires the [[https://develop.spacemacs.org/layers/+completion/auto-completion/README.html][auto-completion layer]] to be installed)
+- Auto-completion (requires the [[https://spacemacs.org/layers/+completion/auto-completion/README.html][auto-completion layer]] to be installed)
 - Debugging of mathematical proofs from within Emacs using a special proof layout
 - Replacement of certain constants with the correct mathematical signs
 - Inserting of certain preconfigured proof elements
@@ -1898,8 +1962,7 @@ Features:
 [[file:+lang/csharp/README.org][+lang/csharp/README.org]]
 
 This layer adds support for the C# language using the [[https://github.com/OmniSharp/omnisharp-roslyn][omnisharp-roslyn]]
-language server with either the [[https://github.com/OmniSharp/omnisharp-emacs][omnisharp-emacs]]
-or the [[https://github.com/emacs-lsp/lsp-mode][lsp-mode]] packages.
+language server with the [[https://github.com/emacs-lsp/lsp-mode][lsp-mode]] package.
 
 Features:
 - Syntax checking with flycheck (when =syntax-checking= layer is used)
@@ -1926,8 +1989,6 @@ Features:
 - [[https://www.doxygen.nl][Doxygen]] code documentation comment generation (using [[https://github.com/mp81ss/gendoxy][gendoxy]]).
 - =semantic= layer integration:
   - Function or variable definition at the bottom
-  - Current function cursor is at the top. See [[https://github.com/tuhdo/semantic-stickyfunc-enhance][stickyfunc-demos]] for
-    demos in some programming languages.
   - Support common refactoring with [[https://github.com/tuhdo/semantic-refactor][semantic-refactor]]. See [[https://github.com/tuhdo/semantic-refactor/blob/master/srefactor-demos/demos.org][srefactor-demos]] for
     demonstration of refactoring features.
 - =cscope= layer integration:
@@ -2207,7 +2268,6 @@ Features:
 - Edit Drupal files
 - Complete and jump to define with [[https://github.com/xcwen/ac-php][company-php]]
 - Run tests with PHPUnit
-- Reformat code with PHP CBF
 - Debug your programs with XDebug (via [[https://github.com/ahungry/geben][geben]] or [[https://github.com/emacs-lsp/dap-mode][dap-mode]])
 - Refactor source files with help of [[https://github.com/emacs-php/phpactor.el][phpactor.el]]
 - Support for the [[https://langserver.org/][Language Server Protocol]] (experimental)
@@ -2223,16 +2283,17 @@ This layer adds support for the Python language.
 Features:
 - Support for the following backends:
   - [[https://github.com/proofit404/anaconda-mode][anaconda]] (default),
-  - [[https://github.com/emacs-lsp/lsp-mode/blob/master/clients/lsp-pylsp.el][Language Server Protocol]] (experimental - 2 implementations),
+  - [[https://github.com/emacs-lsp/lsp-mode][Language Server Protocol]] (3 implementations),
     - python-lsp-server
     - Microsoft pyright language server
+    - ty language server
 - Auto-completion
 - Code Navigation
 - Documentation Lookup using [[https://github.com/proofit404/anaconda-mode][anaconda-mode]] and [[https://github.com/tsgates/pylookup][pylookup]]
-- Test Runners using [[https://github.com/syl20bnr/nose.el][nose.el]] or [[https://github.com/ionrock/pytest-el][pytest]]
-- Virtual Environment using [[https://github.com/jorgenschaefer/pyvenv][pyvenv]] and [[https://github.com/yyuu/pyenv][pyenv]] as well as [[https://github.com/pypa/pipenv][pipenv]] and [[https://github.com/galaunay/poetry.el][poetry]]
+- Test Runners using [[https://github.com/ionrock/pytest-el][pytest]] or [[https://github.com/syl20bnr/nose.el][nose.el]]
+- Virtual Environment using [[https://github.com/jorgenschaefer/pyvenv][pyvenv]] and [[https://github.com/yyuu/pyenv][pyenv]] as well as [[https://github.com/pypa/pipenv][pipenv]], [[https://github.com/galaunay/poetry.el][poetry]], and [[https://github.com/astral-sh/uv][UV]]
 - semantic mode is enabled
-- PEP8 compliant formatting via [[https://github.com/google/yapf][YAPF]] or [[https://github.com/ambv/black][black]]
+- PEP8 compliant formatting via [[https://github.com/google/yapf][YAPF]], [[https://github.com/ambv/black][black]], or [[https://github.com/astral-sh/ruff][ruff]]
 - PEP8 checks with [[https://pypi.python.org/pypi/flake8][flake8]] or [[https://pypi.python.org/pypi/pylint/1.6.4][pylint]]
 - Suppression of unused import with [[https://github.com/myint/autoflake][autoflake]]
 - Use the ~%~ key to jump between blocks with [[https://github.com/redguardtoo/evil-matchit][evil-matchit]]
@@ -2343,11 +2404,11 @@ This layer adds support for Apple's Swift programming language, used as a
 general purpose scripting language.
 
 Features:
+- Auto-completion (with the =lsp= layer and [[https://github.com/swiftlang/sourcekit-lsp][sourcekit-lsp]])
+- Syntax checking with =flycheck= (available with the =syntax-checking= layer)
 - Syntax highlighting with [[https://github.com/swift-emacs/swift-mode][swift-mode]]
 - Indentation
 - Code navigation using =imenu= (built-in)
-- Automatic syntax checking with =flycheck= (available with the
-  =syntax-checking= layer)
 
 **** Zig
 [[file:+lang/zig/README.org][+lang/zig/README.org]]
@@ -2390,7 +2451,8 @@ Features:
 **** Gleam
 [[file:+lang/gleam/README.org][+lang/gleam/README.org]]
 
-This layers adds support for [[https://gleam.run/][Gleam]]. It relies on the official [[https://github.com/gleam-lang/gleam-mode][gleam-mode]] package and [[https://github.com/emacsmirror/tree-sitter-indent][tree-sitter-indent]].
+This layers adds support for [[https://gleam.run/][Gleam]]. It relies on the official [[https://github.com/gleam-lang/gleam-mode][gleam-ts-mode]] package and requires Emacs to be compiled with treesit support (built-in with version 29+).
+To check that the treesit package is installed, you can run =M: (treesit-available-p)=.
 
 Features:
 - [[https://gleam.run/news/v0.21-introducing-the-gleam-language-server/][Gleam language server]] integration
@@ -2525,7 +2587,6 @@ This layer integrates a web feed reader into spacemacs.
 Features:
 - Support for reading RSS and Atom feeds directly within emacs via [[https://github.com/skeeto/elfeed][Elfeed]].
 - Support for managing feeds via org files supplied by [[https://github.com/remyhonig/elfeed-org][elfeed-org]].
-- Support for displaying feed database content in the browser via [[https://github.com/skeeto/elfeed#web-interface][web interface]].
 
 ** Epub
 [[file:+readers/epub/README.org][+readers/epub/README.org]]
@@ -2571,16 +2632,6 @@ A speed reading mode for Emacs.
 Features:
 - Support for =speed-reading= of arbitrary texts
 
-* README.org files that need proper tags
-** LanguageTool
-[[file:+tools/languagetool/README.org][+tools/languagetool/README.org]]
-
-This layer adds grammar checking using [[https://www.languagetool.org/][LanguageTool]]. LanguageTool will use the
-language set using ~SPC S d~ if the =spell-checking= layer is enabled.
-
-Features:
-- Spelling and grammar checking
-
 * Source control
 ** Git
 [[file:+source-control/git/README.org][+source-control/git/README.org]]
@@ -2615,7 +2666,7 @@ This layers adds general configuration for [[http://www.gnu.org/software/emacs/m
 It should work with all VC backends such as Git, Mercurial, Bazaar, SVN, etc...
 
 Features:
-- highlights uncommitted changes in the fringe or margin with [[https://github.com/dgutov/diff-hl][diff-hl]], [[https://github.com/syohex/emacs-git-gutter][git-gutter]], or [[https://github.com/nonsequitur/git-gutter-plus][git-gutter+]]
+- highlights uncommitted changes in the fringe or margin with [[https://github.com/dgutov/diff-hl][diff-hl]] or [[https://github.com/syohex/emacs-git-gutter][git-gutter]]
 - adds vcs transient-state ~SPC g.~ to allow quick navigation and modification of buffer hunks.
 
 * Spacemacs
@@ -2741,6 +2792,21 @@ Features:
 - Includes three additional layer variables for tweaking headings.
 
 * Tools
+** Aider Layer
+[[file:+tools/aider/README.org][+tools/aider/README.org]]
+
+This layer adds support for [[https://github.com/Aider-AI/aider][Aider]], an AI pair programming tool that helps you
+edit code in your local git repository. Aider works with various language models
+(GPT-4, Claude, etc.) to make changes to your codebase.
+
+Features:
+- AI-powered code editing and generation
+- Multiple AI modes: code, ask, architect, and help
+- Seamless integration with git repositories
+- File management for AI context
+- Unit test generation and debugging
+- Auto-commit with generated messages
+
 ** Ansible
 [[file:+tools/ansible/README.org][+tools/ansible/README.org]]
 
@@ -2799,6 +2865,21 @@ Features:
 - Write markdown in Emacs and realtime show in chrome using [[https://github.com/mola-T/flymd][flymd]]
 - gmail message mode uses standard markdown key bindings
 
+** Claude Code Layer
+[[file:+tools/claude-code/README.org][+tools/claude-code/README.org]]
+
+This layer adds support for [[https://github.com/manzaltu/claude-code-ide.el][Claude Code IDE]], an Emacs package that provides
+seamless integration with Claude Code CLI for AI-assisted coding.
+
+Features:
+- AI-powered code editing and generation using Claude
+- Terminal-based interaction with Claude Code CLI
+- Multi-project session management
+- Deep Emacs integration with transient menus
+- Resume and continue conversations
+- Send code regions and symbols for analysis
+- Project-aware context handling
+
 ** CMake
 [[file:+tools/cmake/README.org][+tools/cmake/README.org]]
 
@@ -2811,6 +2892,25 @@ Features:
   automatic generation of =compile_commands.json= (compile flags).
 - Run selected test using =Helm= interface via =helm-ctest=.
 - Extraction of compile parameters from =compile_commands.json= with [[https://github.com/atilaneves/cmake-ide][cmake-ide]]
+
+** Codex Layer
+[[file:+tools/codex/README.org][+tools/codex/README.org]]
+
+This layer adds support for [[https://github.com/dgillis/emacs-codex-ide][Codex IDE]], an Emacs package that provides
+seamless integration with the OpenAI Codex CLI for AI-assisted coding.
+
+Features:
+- AI-powered code editing and generation using Codex
+- Native integration with the =codex app-server= (no terminal wrapper)
+- Syntax-highlighted code blocks rendered with Emacs major modes
+- Diff rendering with a canonical session diff buffer
+- Clickable file and code references that jump to real buffers
+- Interactive in-buffer approval review flow
+- Expandable/collapsible transcript detail
+- Multi-project session management
+- Resume and continue conversations
+- Send prompts and images for analysis
+- Project-aware context handling
 
 ** Command-log
 [[file:+tools/command-log/README.org][+tools/command-log/README.org]]
@@ -2880,6 +2980,7 @@ This layer adds support for basic language server protocol packages speaking
 
 Features:
 - Provide LSP support using eglot.
+- Provide Flycheck integration
 
 ** Eww
 [[file:+web/eww/README.org][+web/eww/README.org]]
@@ -2918,7 +3019,7 @@ Features:
 This layer integrates a full fledged accounting system into Spacemacs.
 
 Features:
-- Support for maintaining a double-entry accounting system run by text files via [[https://www.emacswiki.org/emacs/LedgerMode][ledger-mode]].
+- Support for maintaining a double-entry accounting system run by text files via [[https://www.emacswiki.org/emacs/LedgerMode][ledger-mode]] and [[https://github.com/syl20bnr/spacemacs][hledger-mode]].
 - Display of finance reports directly within Emacs.
 - Integration of Emacs calculator mode for editing post amounts.
 - Support for easy account reconciliation via =Ledger-Reconcile=.
@@ -2956,6 +3057,15 @@ Features:
 - Import Javascript/Typescript modules to buffer
 - Import missing modules and remove unused one
 - Go to module location
+
+** Just
+[[file:+tools/just/README.org][+tools/just/README.org]]
+
+This layer adds [[https://just.systems/][just]] support.
+
+Features:
+- Adds [[https://github.com/psibi/justl.el][justl]] and sets up ~SPC p j/J~.
+- Adds [[https://github.com/leon-barrett/just-ts-mode.el][just-ts-mode]] for syntax highlighting
 
 ** Kubernetes
 [[file:+tools/kubernetes/README.org][+tools/kubernetes/README.org]]
@@ -3003,6 +3113,7 @@ Features:
 - Navigation using =imenu=
 - Consistent core key bindings in LSP modes
 - Code folding (=lsp-origami=)
+- Sonarlint integration (=lsp-sonarlint=)
 
 ** Meson
 [[file:+tools/meson/README.org][+tools/meson/README.org]]
@@ -3094,7 +3205,8 @@ Features:
 ** Ranger
 [[file:+tools/ranger/README.org][+tools/ranger/README.org]]
 
-This layer brings Ranger features to spacemacs from the =ranger= package.
+This layer brings Ranger features to spacemacs from the =ranger= package, with
+optional =dirvish= integration.
 
 To use this configuration layer, add it to your =~/.spacemacs=. You will need to
 add =ranger= to the existing =dotspacemacs-configuration-layers= list in this
@@ -3102,9 +3214,11 @@ file.
 
 To use ranger/deer by default set ~ranger-override-dired~ to ~ranger/deer~ like
 shown in the example below (setting this via customize as explained by the
-original [[https://github.com/ralesi/ranger.el#installation][ranger installation instructions]] will not work). To default with
-preview enabled when entering ranger set ~ranger-show-preview~ to ~t~. The following
-example code shows how you can set both variables at once via the
+original [[https://github.com/ralesi/ranger.el#installation][ranger installation instructions]] will not work). You can also use
+=dirvish= for a modern dired experience; dired opens a single column, while
+~SPC a t r r~ opens dirvish with the full layout. To default with preview enabled
+when entering ranger set ~ranger-show-preview~ to ~t~. The following example code
+shows how you can set both variables at once via the
 ~dotspacemacs-configuration-layers~ of your dotfiles as follows:
 
 #+BEGIN_SRC emacs-lisp
@@ -3180,7 +3294,7 @@ Features:
 - Syntax highlighting
 - Auto completion
 - Syntax checking via =systemd-analyze=
-- Viewing systemd system and user unit via [[https://github.com/SebastianMeisel/journalctl-mode][journalctl-mode]]
+- Viewing systemd system and user unit logs via [[https://github.com/SebastianMeisel/journalctl-mode][journalctl-mode]]
 
 ** Tern
 [[file:+tools/tern/README.org][+tools/tern/README.org]]
@@ -3277,6 +3391,10 @@ Features:
 [[file:+tools/xclipboard/README.org][+tools/xclipboard/README.org]]
 
 =xclipboard= integration layer.
+
+When running Emacs in a terminal, it will attempt to use OSC52 for copying and pasting
+automatically. This feature is intended for terminals that do not support OSC52, or for
+users who want advanced clipboard functionality in the terminal.
 
 Features:
 - adds copy support to the X-clipboard from the terminal.
@@ -3385,10 +3503,17 @@ Features:
 ** GitHub Copilot
 [[file:+web-services/github-copilot/README.org][+web-services/github-copilot/README.org]]
 
-This layer enables usage of [[https://github.com/features/copilot][GitHub Copilot]] in Spacemacs using [[https://github.com/copilot-emacs/copilot.el][copilot.el]].
+This layer enables usage of [[https://github.com/features/copilot][GitHub Copilot]] in Spacemacs.
+
+It provides code completion, chat-based AI interaction, and a powerful
+framework for integrating external AI tools and models.
 
 Features:
-- Provide access to ai powered code completions powered by [[https://github.com/features/copilot][GitHub Copilot]]
+- AI powered code completions using [[https://github.com/copilot-emacs/copilot.el][copilot.el]].
+- AI chat interactions using [[https://github.com/chep/copilot-chat.el][copilot-chat.el]].
+- AI tool integration via [[https://github.com/lizqwerscott/mcp.el][mcp.el]], allowing the chat AI to
+  run commands, interact with the filesystem, and more. [EXPERIMENTAL]
+- Automatic generation of git commit messages.
 
 ** Hacker News
 [[file:+web-services/hackernews/README.org][+web-services/hackernews/README.org]]
@@ -3401,7 +3526,7 @@ Features:
 ** Large Language Model Client
 [[file:+web-services/llm-client/README.org][+web-services/llm-client/README.org]]
 
-This layer enables usage of GPT Clients in Spacemacs using [[https://github.com/karthink/gptel][GPTel]] and [[https://github.com/s-kostyaev/ellama][Ellama]].
+This layer enables usage of GPT Clients in Spacemacs using [[https://github.com/karthink/gptel][gptel]] and [[https://github.com/s-kostyaev/ellama][Ellama]].
 
 Features:
 
@@ -3452,19 +3577,6 @@ Features:
 - Improve, edit, and document code
 - Chat sessions with chatgpt
 - Obtain AI generated images
-
-** Pocket
-[[file:+web-services/pocket/README.org][+web-services/pocket/README.org]]
-
-This layer adds [[https://getpocket.com/][Pocket]] support to Spacemacs via the package
-[[https://github.com/alphapapa/pocket-reader.el][pocket-reader]].
-
-Features:
-- Manage reading list: add, remove, delete, tag, view, favorite, etc.
-- Open links in Emacs or external browser
-- Sort views by date, title, domain, tags, favorite, etc.
-- Search items by keywords, tags, favorite status, unread/archived
-  status, etc.
 
 ** Search Engine
 [[file:+web-services/search-engine/README.org][+web-services/search-engine/README.org]]

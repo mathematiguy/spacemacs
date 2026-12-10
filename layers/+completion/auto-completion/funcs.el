@@ -1,6 +1,6 @@
 ;;; funcs.el --- Auto-completion functions File -*- lexical-binding: t; -*-
 ;;
-;; Copyright (c) 2012-2024 Sylvain Benner & Contributors
+;; Copyright (c) 2012-2025 Sylvain Benner & Contributors
 ;;
 ;; Author: Sylvain Benner <sylvain.benner@gmail.com>
 ;; URL: https://github.com/syl20bnr/spacemacs
@@ -175,8 +175,8 @@ MODE parameter must match the :modes values used in the call to
         (define-key map [return] 'company-complete-selection)
         (define-key map (kbd "RET") 'company-complete-selection))
        (t
-        (define-key map [return] 'nil)
-        (define-key map (kbd "RET") 'nil)))))
+        (define-key map [return] nil)
+        (define-key map (kbd "RET") nil)))))
    (t (message "Not yet implemented for package %S" package))))
 
 (defun spacemacs//auto-completion-set-TAB-key-behavior (package)
@@ -192,7 +192,7 @@ MODE parameter must match the :modes values used in the call to
        ((eq 'cycle auto-completion-tab-key-behavior)
         (define-key map (kbd "TAB") 'company-complete-common-or-cycle)
         (define-key map (kbd "<tab>") 'company-complete-common-or-cycle)
-        (define-key map (kbd "<S-tab>")
+        (define-key map (kbd "S-<tab>")
           'spacemacs//company-complete-common-or-cycle-backward)
         (define-key map (kbd "<backtab>")
           'spacemacs//company-complete-common-or-cycle-backward))
@@ -298,9 +298,7 @@ MODE parameter must match the :modes values used in the call to
 (defun spacemacs//company-active-navigation (style)
   "Set navigation for the given editing STYLE."
   (cond
-   ((or (eq 'vim style)
-        (and (eq 'hybrid style)
-             hybrid-style-enable-hjkl-bindings))
+   ((spacemacs//support-hjkl-navigation-p style)
     (dolist (map (list company-active-map company-search-map))
       (define-key map (kbd "C-j") 'company-select-next)
       (define-key map (kbd "C-k") 'company-select-previous)
@@ -319,18 +317,6 @@ MODE parameter must match the :modes values used in the call to
     (dolist (map (list company-active-map company-search-map))
       (define-key map (kbd "C-n") 'company-select-next)
       (define-key map (kbd "C-p") 'company-select-previous)))))
-
-
-
-(defvar-local company-fci-mode-on-p nil)
-
-(defun company-turn-off-fci (&rest ignore)
-  (when (boundp 'fci-mode)
-    (setq company-fci-mode-on-p fci-mode)
-    (when fci-mode (fci-mode -1))))
-
-(defun company-maybe-turn-on-fci (&rest ignore)
-  (when company-fci-mode-on-p (fci-mode 1)))
 
 
 ;; helm-yas

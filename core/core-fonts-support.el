@@ -1,6 +1,6 @@
 ;;; core-fonts-support.el --- Spacemacs Core File -*- lexical-binding: t -*-
 ;;
-;; Copyright (c) 2012-2024 Sylvain Benner & Contributors
+;; Copyright (c) 2012-2025 Sylvain Benner & Contributors
 ;;
 ;; Author: Sylvain Benner <sylvain.benner@gmail.com>
 ;; URL: https://github.com/syl20bnr/spacemacs
@@ -34,10 +34,10 @@
 PLISTS has either the form (\"fontname\" :prop1 val1 :prop2 val2 ...)
 or is a list of such. The first font that can be found will be used.
 
-The return value is nil if no font was found, truthy otherwise."
+The return value is nil if no font was found, non-nil otherwise."
   (unless (listp (car plists))
     (setq plists (list plists)))
-  (catch 'break
+  (catch 'success
     (dolist (plist plists)
       (when (find-font (font-spec :name (car plist)))
         (let* ((font (car plist))
@@ -49,66 +49,58 @@ The return value is nil if no font was found, truthy otherwise."
                             :powerline-offset))
                (fontspec (apply 'font-spec :name font font-props)))
           (spacemacs-buffer/message "Setting font \"%s\"..." font)
-          ;; We set the INHIBIT-CUSTOMIZE parameter to t to tell set-frame-font
-          ;; not to fiddle with the default face in the user's Customization
-          ;; settings. We don't need Customization because our way of ensuring
-          ;; that the font is applied to future frames is to modify
-          ;; default-frame-alist, and Customization causes issues, see
-          ;; https://github.com/syl20bnr/spacemacs/issues/5353.
-          ;; INHIBIT-CUSTOMIZE is only present in recent emacs versions.
-          (set-frame-font fontspec nil t t)
-          (push `(font . ,(frame-parameter nil 'font)) default-frame-alist)
+          (set-face-attribute 'default nil :font fontspec)
 
           ;; Make sure that our font is used for fixed-pitch face as well
           (set-face-attribute 'fixed-pitch nil :family 'unspecified)
 
           ;; fallback font for unicode characters used in spacemacs
-          (pcase system-type
-            (`gnu/linux
-             (setq fallback-font-name "NanumGothic")
-             (setq fallback-font-name2 "NanumGothic"))
-            (`android
-             (setq fallback-font-name "NanumGothic")
-             (setq fallback-font-name2 "NanumGothic"))
-            (`darwin
-             (setq fallback-font-name "Arial Unicode MS")
-             (setq fallback-font-name2 "Arial Unicode MS"))
-            (`windows-nt
-             (setq fallback-font-name "MS Gothic")
-             (setq fallback-font-name2 "Lucida Sans Unicode"))
-            (`cygwin
-             (setq fallback-font-name "MS Gothic")
-             (setq fallback-font-name2 "Lucida Sans Unicode"))
-            (other
-             (setq fallback-font-name nil)
-             (setq fallback-font-name2 nil)))
-          (when (and fallback-font-name fallback-font-name2)
-            ;; remove any size or height properties in order to be able to
-            ;; scale the fallback fonts with the default one (for zoom-in/out
-            ;; for instance)
-            (let* ((fallback-props (spacemacs/mplist-remove
-                                    (spacemacs/mplist-remove font-props :size)
-                                    :height))
-                   (fallback-spec (apply 'font-spec
-                                         :name fallback-font-name
-                                         fallback-props))
-                   (fallback-spec2 (apply 'font-spec
-                                          :name fallback-font-name2
-                                          fallback-props)))
-              ;; window numbers (ding bang circled digits)
-              (set-fontset-font "fontset-default"
-                                '(#x2776 . #x2793) fallback-spec nil 'prepend)
-              ;; mode-line circled letters (circled latin capital/small letters)
-              (set-fontset-font "fontset-default"
-                                '(#x24b6 . #x24e9) fallback-spec nil 'prepend)
-              ;; mode-line additional characters (circled/squared mathematical operators)
-              (set-fontset-font "fontset-default"
-                                '(#x2295 . #x22a1) fallback-spec nil 'prepend)
-              ;; new version lighter (arrow block)
-              (set-fontset-font "fontset-default"
-                                '(#x2190 . #x21ff) fallback-spec2 nil 'prepend))))
-        (throw 'break t)))
+          (cl-destructuring-bind (fallback-font-name fallback-font-name2)
+              (cl-case system-type
+                ((gnu/linux android) '("NanumGothic"      "NanumGothic"))
+                ((darwin)            '("Arial Unicode MS" "Arial Unicode MS"))
+                ((windows-nt cygwin) '("MS Gothic"        "Lucida Sans Unicode"))
+                (t nil))
+            (when (and fallback-font-name fallback-font-name2)
+              ;; remove any size or height properties in order to be able to
+              ;; scale the fallback fonts with the default one (for zoom-in/out
+              ;; for instance)
+              (let* ((fallback-props (spacemacs/mplist-remove
+                                      (spacemacs/mplist-remove font-props :size)
+                                      :height))
+                     (fallback-spec (apply 'font-spec
+                                           :name fallback-font-name
+                                           fallback-props))
+                     (fallback-spec2 (apply 'font-spec
+                                            :name fallback-font-name2
+                                            fallback-props)))
+                ;; Active fontset might be `fontset-default', `fontset-startup',
+                ;; or something else.
+                (let ((active-fontset (face-attribute 'default :fontset)))
+                  ;; window numbers (ding bang circled digits)
+                  (set-fontset-font active-fontset
+                                    '(#x2776 . #x2793) fallback-spec nil 'prepend)
+                  ;; mode-line circled letters (circled latin capital/small letters)
+                  (set-fontset-font active-fontset
+                                    '(#x24b6 . #x24e9) fallback-spec nil 'prepend)
+                  ;; mode-line additional characters (circled/squared mathematical operators)
+                  (set-fontset-font active-fontset
+                                    '(#x2295 . #x22a1) fallback-spec nil 'prepend)
+                  ;; new version lighter (arrow block)
+                  (set-fontset-font active-fontset
+                                    '(#x2190 . #x21ff) fallback-spec2 nil 'prepend))))))
+        (throw 'success t)))
     nil))
+
+(defun spacemacs//set-default-font-from-dotfile ()
+  "Set the `default' face based on `dotspacemacs-default-font'."
+  (spacemacs|do-after-display-system-init
+    (unless (spacemacs/set-default-font dotspacemacs-default-font)
+      (spacemacs-buffer/warning
+       "Cannot find any of the specified fonts (%s)! Font settings may not be correct."
+       (if (listp (car dotspacemacs-default-font))
+           (mapconcat 'car dotspacemacs-default-font ", ")
+         (car dotspacemacs-default-font))))))
 
 (defun spacemacs/compute-mode-line-height ()
   "Return an adjusted mode-line height."

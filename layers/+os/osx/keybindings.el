@@ -1,6 +1,6 @@
-;;; keybindings.el --- OSX Layer keybindings File for Spacemacs
+;;; keybindings.el --- OSX Layer keybindings File for Spacemacs  -*- lexical-binding: nil; -*-
 ;;
-;; Copyright (c) 2012-2024 Sylvain Benner & Contributors
+;; Copyright (c) 2012-2025 Sylvain Benner & Contributors
 ;;
 ;; Author: Sylvain Benner <sylvain.benner@gmail.com>
 ;; URL: https://github.com/syl20bnr/spacemacs
@@ -57,7 +57,7 @@
   (defun kbd-mac-command (keys)
     "Call `kbd' with a macOS-compatible Command-key (⌘) prefixed.
 KEYS should be a string suitable as input to `kbd'.
-`mac-commmand-modifier' determines which prefix will be added; it
+`mac-command-modifier' determines which prefix will be added; it
 should be set to one of `hyper', `super', or `alt'.  For example,
 if KEYS is the string `f', it will be prefixed as `H-f', `s-f',
 or `A-f' accordingly.  If KEYS is of the form `C-f', it likewise
@@ -101,11 +101,16 @@ default."
   (global-set-key (kbd-mac-command "8") 'spacemacs/winum-select-window-8)
   (global-set-key (kbd-mac-command "9") 'spacemacs/winum-select-window-9)
 
+  ;; tab manipulation with command key
+  (global-set-key (kbd-mac-command "t") #'tab-new)
+  (global-set-key (kbd-mac-command "{") #'tab-previous)
+  (global-set-key (kbd-mac-command "}") #'tab-next)
+
   (global-set-key (kbd-mac-command "Z") 'evil-redo)
   (global-set-key (kbd-mac-command "C-f") 'spacemacs/toggle-frame-fullscreen)
   (global-set-key (kbd "M-s-h") 'ns-do-hide-others)
 
   ;; Emacs sometimes registers C-s-f as this weird keycode
-  ;; (global-set-key (kbd "<C-s-268632070>") 'spacemacs/toggle-frame-fullscreen)
+  ;; (global-set-key (kbd "C-s-<268632070>") 'spacemacs/toggle-frame-fullscreen)
   ;; (global-set-key [142607065] 'ns-do-hide-others)
   )
