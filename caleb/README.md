@@ -1,6 +1,6 @@
 # Caleb's Spacemacs configuration
 
-This branch of my Spacemacs fork carries my personal config in this folder:
+The `mathematiguy` branch of my Spacemacs fork carries my personal config in this folder:
 
 | File | What it is |
 |---|---|
@@ -11,7 +11,7 @@ This branch of my Spacemacs fork carries my personal config in this folder:
 
 ```sh
 # 1. Clone my fork, on this branch
-git clone -b caleb git@github.com:mathematiguy/spacemacs.git ~/.emacs.d
+git clone -b mathematiguy git@github.com:mathematiguy/spacemacs.git ~/.emacs.d
 cd ~/.emacs.d
 git remote add upstream https://github.com/syl20bnr/spacemacs
 
