@@ -50,7 +50,6 @@ This function should only modify configuration layer settings."
      json
      julia
      markdown
-     maori-orthography
      multiple-cursors
      org
      python
@@ -79,7 +78,6 @@ This function should only modify configuration layer settings."
    dotspacemacs-additional-packages
    '(
      vterm
-     vterm-always-compile-module
      agent-shell
      claude-code
      chess
