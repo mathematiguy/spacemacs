@@ -892,6 +892,12 @@ before packages are loaded."
   ;; already built, so it won't prompt to compile.
   (pdf-loader-install)
 
+  ;; Remote auto-revert is off (below), so PDFs on the cluster get their own
+  ;; non-blocking watcher (caleb/remote-pdf-revert.el): reload on change.
+  (autoload 'remote-pdf-revert-maybe
+    (expand-file-name "caleb/remote-pdf-revert" user-emacs-directory))
+  (add-hook 'pdf-view-mode-hook #'remote-pdf-revert-maybe)
+
   ;; Assign fill-region to C-c f
   (global-set-key (kbd "C-c f") 'fill-region)
 
