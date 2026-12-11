@@ -889,6 +889,14 @@ before packages are loaded."
       (define-key claude-code-vterm-mode-map (vector ev) #'my/claude-wheel-up))
     (dolist (ev '(wheel-down double-wheel-down triple-wheel-down mouse-5))
       (define-key claude-code-vterm-mode-map (vector ev) #'my/claude-wheel-down)))
+  ;; Leaving `vterm-copy-mode' does (use-local-map vterm-mode-map), which
+  ;; drops the Claude keymap above (wheel, C-x chords) for good.  Put the
+  ;; major mode's own map back instead.
+  (with-eval-after-load 'vterm
+    (advice-add 'vterm--exit-copy-mode :after
+                (lambda ()
+                  (when (derived-mode-p 'claude-code-vterm-mode)
+                    (use-local-map claude-code-vterm-mode-map)))))
 
   ;; ------------------------------------------------------------------
   ;; slurm-mode: squeue / sinfo / scancel browser, run over TRAMP on the
