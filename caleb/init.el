@@ -600,6 +600,151 @@ If you are unsure, try setting them in `dotspacemacs/user-config' first."
   ;; (often on a dead cluster node) is never restored.
   (setq spacemacs-force-resume-layouts nil)
 
+  ;; ------------------------------------------------------------------
+  ;; Offer to reopen the last session's buffers
+  ;; ------------------------------------------------------------------
+  ;; Local files: `desktop' saves the open buffers on exit and we ask at
+  ;; startup before restoring them (`desktop-save-mode' itself is left off:
+  ;; it would restore without asking).  Remote (TRAMP) files are kept out of
+  ;; desktop and listed in their own file; they are offered afterwards, host
+  ;; by host, and only when reaching the host can't hang (see
+  ;; `my/offer-remote-restore').
+  (require 'desktop)
+  ;; Same place the spacemacs-visual layer points desktop at, so the two agree.
+  (setq desktop-dirname spacemacs-cache-directory
+        desktop-path (list desktop-dirname)
+        desktop-files-not-to-save "\\`/[^/:]*:"   ; remote files and dirs
+        desktop-restore-frames nil                ; buffers only, not windows
+        desktop-load-locked-desktop 'check-pid)
+  (defun my/desktop-save-on-exit ()
+    (make-directory desktop-dirname t)
+    ;; Always replace the saved session with this one, without desktop's
+    ;; "not loaded from a file, overwrite?" question (asked when you
+    ;; declined the restore at startup).
+    (let ((file (desktop-full-file-name desktop-dirname)))
+      (when (file-exists-p file)
+        (setq desktop-file-modtime
+              (file-attribute-modification-time (file-attributes file)))))
+    (desktop-save desktop-dirname t))
+  (add-hook 'kill-emacs-hook #'my/desktop-save-on-exit)
+
+  (defun my/offer-desktop-restore ()
+    "Ask whether to reopen the buffers saved when Emacs last exited."
+    (let* ((file (expand-file-name desktop-base-file-name desktop-dirname))
+           (count (if (file-exists-p file)
+                      (with-temp-buffer
+                        (insert-file-contents file)
+                        (how-many "^(desktop-create-buffer" (point-min) (point-max)))
+                    0)))
+      (when (and (> count 0)
+                 (y-or-n-p (format "Reopen %d buffer%s from your last session? "
+                                   count (if (= count 1) "" "s"))))
+        (desktop-read desktop-dirname)))
+    (my/offer-remote-restore))
+
+  ;; Remote files of the last session.
+  (defvar my/remote-files-file
+    (expand-file-name "remote-files.eld" spacemacs-cache-directory))
+  (defvar my/remote-files-pending 'unread
+    "Remote files from the last session not yet reopened or declined.")
+  (defconst my/cluster-login-host "mila")
+
+  (defun my/remote-files-pending ()
+    (when (eq my/remote-files-pending 'unread)
+      (setq my/remote-files-pending
+            (ignore-errors
+              (with-temp-buffer
+                (insert-file-contents my/remote-files-file)
+                (read (current-buffer))))))
+    my/remote-files-pending)
+
+  (defun my/remote-files-save-on-exit ()
+    "Save the open remote files, plus any from the last session not dealt with."
+    (let ((open (delq nil (mapcar (lambda (b)
+                                    (let ((f (buffer-file-name b)))
+                                      (and f (file-remote-p f) f)))
+                                  (buffer-list)))))
+      (with-temp-file my/remote-files-file
+        (prin1 (delete-dups (append open (my/remote-files-pending)))
+               (current-buffer)))))
+  (add-hook 'kill-emacs-hook #'my/remote-files-save-on-exit)
+
+  (defun my/ssh-ok (&rest args)
+    (let ((default-directory (expand-file-name "~/")))
+      (zerop (apply #'call-process "ssh" nil nil nil args))))
+
+  (defun my/cluster-running-nodes ()
+    "Nodes of your running Slurm jobs (call only while logged in)."
+    (let ((default-directory (expand-file-name "~/")))
+      (with-temp-buffer
+        (when (zerop (call-process "ssh" nil t nil "-o" "BatchMode=yes"
+                                   "-o" "ConnectTimeout=10" my/cluster-login-host
+                                   "squeue --me -h -t R -o %N"))
+          (split-string (buffer-string) "[\n,]" t "[ \t]+")))))
+
+  (defun my/open-files-quietly (files)
+    "Visit FILES without switching to them; return how many opened."
+    (let ((n 0))
+      (dolist (f files n)
+        (condition-case err
+            (progn (find-file-noselect f) (setq n (1+ n)))
+          (error (message "Could not reopen %s: %s" f (error-message-string err)))))))
+
+  (defun my/offer-remote-restore ()
+    "Offer the last session's remote files, host by host.
+A host is contacted only when that can't hang: cluster nodes only while
+you're logged in to the cluster, and only if the node still runs one of
+your jobs (otherwise the files are offered through the login node, since
+home and /network are shared); other hosts only over a live ssh master.
+Files that can't be offered now stay listed; run this again later."
+    (interactive)
+    (let* ((files (my/remote-files-pending))
+           (by-host (seq-group-by (lambda (f) (file-remote-p f 'host)) files))
+           (logged-in 'unknown) (nodes 'unknown) (waiting nil) (opened 0))
+      (dolist (group by-host)
+        (let* ((host (car group)) (fs (cdr group))
+               (node (car (split-string host "\\.")))
+               (n (length fs))
+               (what (format "%d file%s on %s" n (if (= n 1) "" "s") node))
+               (cluster (string-match-p "\\`cn-[a-z][0-9]+\\'" node))
+               (open nil) (settled t))
+          (if (not cluster)
+              (if (my/ssh-ok "-O" "check" host)
+                  (setq open (and (y-or-n-p (format "Also reopen %s? " what)) fs))
+                (setq settled nil) (push what waiting))
+            (when (eq logged-in 'unknown)
+              (setq logged-in (my/ssh-ok "-O" "check" my/cluster-login-host)))
+            (if (not logged-in)
+                (progn (setq settled nil) (push what waiting))
+              (when (eq nodes 'unknown) (setq nodes (my/cluster-running-nodes)))
+              (if (member node nodes)
+                  (setq open (and (y-or-n-p (format "Also reopen %s? " what)) fs))
+                (let ((shared (seq-filter
+                               (lambda (f)
+                                 (string-match-p "\\`\\(/home/\\|/network/\\|~\\)"
+                                                 (file-remote-p f 'localname)))
+                               fs)))
+                  (when (and shared
+                             (y-or-n-p (format "%s is no longer one of your jobs.  Reopen its %d shared file%s through the login node? "
+                                               node (length shared)
+                                               (if (= (length shared) 1) "" "s"))))
+                    (setq open (mapcar (lambda (f)
+                                         (concat "/ssh:" my/cluster-login-host ":"
+                                                 (file-remote-p f 'localname)))
+                                       shared)))))))
+          (when open (setq opened (+ opened (my/open-files-quietly open))))
+          (when settled
+            (setq my/remote-files-pending
+                  (seq-difference my/remote-files-pending fs)))))
+      (cond (waiting
+             (message "Not reopened yet: %s (not connected).  Log in, then M-x my/offer-remote-restore"
+                      (string-join (nreverse waiting) ", ")))
+            ((> opened 0)
+             (message "Reopened %d remote file%s (see SPC b b)"
+                      opened (if (= opened 1) "" "s"))))))
+  ;; After startup has settled, so the prompt isn't lost behind the home buffer.
+  (run-with-idle-timer 0.5 nil #'my/offer-desktop-restore)
+
   ;; Drop remote files from recent files and remote dirs from known
   ;; projects, so the home buffer never touches a dead host.
   ;; `file-remote-p' only parses the path; it never opens a connection.
