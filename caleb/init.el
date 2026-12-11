@@ -640,7 +640,12 @@ If you are unsure, try setting them in `dotspacemacs/user-config' first."
                  (y-or-n-p (format "Reopen %d buffer%s from your last session? "
                                    count (if (= count 1) "" "s"))))
         (desktop-read desktop-dirname)))
-    (my/offer-remote-restore))
+    (my/offer-remote-restore)
+    ;; Then the Claude sessions (caleb/claude-cluster.el); loading it pulls
+    ;; in vterm, so only when some were saved.
+    (when (file-exists-p (expand-file-name "claude-sessions.eld"
+                                           spacemacs-cache-directory))
+      (claude-cluster-restore-sessions)))
 
   ;; Remote files of the last session.
   (defvar my/remote-files-file
@@ -956,10 +961,14 @@ before packages are loaded."
     (dolist (fn '(claude-cluster-new claude-cluster-sessions
                   claude-cluster-kill-session claude-cluster-end-job
                   claude-cluster-dired claude-cluster-start-node
-                  claude-cluster-node-shell claude-cluster-squeue))
+                  claude-cluster-node-shell claude-cluster-squeue
+                  claude-cluster-restore-sessions))
       (autoload fn (expand-file-name "caleb/claude-cluster" user-emacs-directory)
         nil t))
     :config
+    ;; Tags every Claude (local ones too) so it can be resumed after an
+    ;; Emacs restart, and lists the open ones on exit.
+    (require 'claude-cluster (expand-file-name "caleb/claude-cluster" user-emacs-directory))
     ;; Outside a projectile project (no .git etc.), fall back to the current
     ;; directory instead of erroring "not part of a project".
     (advice-add 'claude-code-normalize-project-root :filter-args

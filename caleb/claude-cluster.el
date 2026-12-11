@@ -26,6 +26,7 @@
 ;;   claude-cluster-dired         open the session's directory via the login node
 ;;   claude-cluster-start-node    allocate a node (CPU/GPU preset) and open a shell on it
 ;;   claude-cluster-node-shell    open a shell on a node from any of your running jobs
+;;   claude-cluster-restore-sessions  reopen the sessions open when Emacs last exited
 
 ;;; Code:
 
@@ -251,17 +252,21 @@ ARGS defaults to `claude-cluster-sbatch-args'."
 (defun claude-cluster--buffer-name (node session)
   (format "*claude@%s:%s*" node session))
 
-(defun claude-cluster--open (node session dir &optional continue)
-  "Attach to (creating if needed) tmux SESSION on NODE in DIR."
+(defun claude-cluster--open (node session dir &optional continue noselect)
+  "Attach to (creating if needed) tmux SESSION on NODE in DIR.
+A new Claude gets --continue if CONTINUE is t, or --resume CONTINUE if it
+is a session id.  With NOSELECT, don't display the buffer; return it."
   (when (claude-cluster--node-p node)
     (cl-pushnew node claude-cluster--known-nodes :test #'string=))
   (let* ((bufname (claude-cluster--buffer-name node session))
          (existing (get-buffer bufname)))
     (if (and existing (get-buffer-process existing))
-        (pop-to-buffer existing)
+        (if noselect existing (pop-to-buffer existing))
       (when existing (kill-buffer existing))
-      (let* ((cmd (concat claude-cluster-claude-command
-                          (when continue " --continue")))
+      (let* ((cmd (claude-cluster--claude-cmd
+                   claude-cluster-claude-command
+                   (claude-cluster--tag (claude-cluster--where node) session dir)
+                   continue))
              (script (claude-cluster--start-script session dir cmd))
              (vterm-shell (format "ssh -t %s %s"
                                   (claude-cluster--host node)
@@ -277,7 +282,7 @@ ARGS defaults to `claude-cluster-sbatch-args'."
           ;; ...then point the buffer at the session dir on the node, so
           ;; Helm / find-file / dired from here browse the node.
           (setq default-directory (claude-cluster--tramp-dir node dir)))
-        (pop-to-buffer buf)))))
+        (if noselect buf (pop-to-buffer buf))))))
 
 (defun claude-cluster--start-script (session dir cmd)
   "Remote shell script: attach to tmux SESSION in DIR running CMD.
@@ -288,6 +293,7 @@ Creates the tmux config if missing; without tmux, just runs CMD."
         (d (claude-cluster--rquote dir))
         (c (shell-quote-argument cmd)))
     (concat
+     (claude-cluster--install-hook-sh)
      "if command -v tmux >/dev/null 2>&1; then "
      (format "[ -f \"%s\" ] || { mkdir -p \"$HOME/.config/tmux\"; printf '%%s' %s > \"%s\"; }; "
              conf (shell-quote-argument claude-cluster--tmux-conf) conf)
@@ -744,6 +750,267 @@ Refreshes only happen while the buffer is visible."
       (claude-cluster--squeue-start-timer)
       (claude-cluster-squeue-refresh))
     (pop-to-buffer buf)))
+
+;;;; Bringing sessions back after an Emacs restart
+;;
+;; Every Claude started from Emacs gets CLAUDE_EMACS_TAG, a stable name
+;; for "this session": where it runs (an ssh host, or just "cluster", so a
+;; cluster session keeps its tag when it moves to another node), its tmux
+;; session name and its directory; locally, the project root.  A
+;; SessionStart hook, loaded with --settings, writes the conversation id to
+;; ~/.claude/emacs-sessions/TAG on the machine running Claude, and rewrites
+;; it after /clear or /resume, so it always names the live conversation.
+;;
+;; When Emacs exits, the open Claude buffers are listed in
+;; `claude-cluster-sessions-file' (no ssh at exit: ids are read later).  At
+;; startup `claude-cluster-restore-sessions' offers them back: tmux
+;; sessions still alive are reattached; the rest start again with
+;; --resume ID (--continue if no id was recorded).  Cluster sessions wait
+;; until you're logged in, ssh hosts until an ssh master is up; run
+;; M-x claude-cluster-restore-sessions again then.
+
+(defconst claude-cluster--hook-script-path "$HOME/.claude/emacs-session-hook.sh")
+(defconst claude-cluster--hook-settings-path "$HOME/.claude/emacs-session-settings.json")
+
+(defconst claude-cluster--hook-script
+  "#!/bin/sh
+# Written by claude-cluster.el: records this Claude session's id for Emacs.
+[ -n \"$CLAUDE_EMACS_TAG\" ] || exit 0
+d=\"$HOME/.claude/emacs-sessions\"
+mkdir -p \"$d\" || exit 0
+id=$(tr -d '\\n' | sed -n 's/.*\"session_id\"[[:space:]]*:[[:space:]]*\"\\([^\"]*\\)\".*/\\1/p')
+[ -n \"$id\" ] && printf '%s\\n' \"$id\" > \"$d/$CLAUDE_EMACS_TAG\"
+exit 0
+")
+
+(defconst claude-cluster--hook-settings
+  (concat "{\"hooks\":{\"SessionStart\":[{\"hooks\":[{\"type\":\"command\","
+          "\"command\":\"sh \\\"" claude-cluster--hook-script-path "\\\"\"}]}]}}\n"))
+
+(defvar claude-cluster-sessions-file
+  (expand-file-name "claude-sessions.eld"
+                    (if (boundp 'spacemacs-cache-directory)
+                        spacemacs-cache-directory
+                      user-emacs-directory))
+  "Where the Claude sessions open at exit are listed.")
+
+(defvar claude-cluster--pending 'unread
+  "Saved sessions not yet reopened or dismissed.")
+
+(defun claude-cluster--where (node)
+  (if (claude-cluster--node-p node) "cluster" node))
+
+(defun claude-cluster--tag (where session dir)
+  "Stable CLAUDE_EMACS_TAG for SESSION in DIR on WHERE."
+  (concat "emacs-" (substring (md5 (format "%s|%s|%s" where session dir)) 0 16)))
+
+(defun claude-cluster--claude-cmd (program tag &optional resume)
+  "Shell command running PROGRAM (claude) tagged TAG, with the id hook.
+RESUME is t for --continue or a session id for --resume."
+  (concat "env CLAUDE_EMACS_TAG=" tag " " program
+          " --settings \"" claude-cluster--hook-settings-path "\""
+          (cond ((stringp resume) (concat " --resume " (shell-quote-argument resume)))
+                (resume " --continue"))))
+
+(defun claude-cluster--install-hook-sh ()
+  "Remote shell snippet that writes the hook script and its settings file."
+  (format "mkdir -p \"$HOME/.claude\" && printf '%%s' %s > \"%s\" && printf '%%s' %s > \"%s\"; "
+          (shell-quote-argument claude-cluster--hook-script) claude-cluster--hook-script-path
+          (shell-quote-argument claude-cluster--hook-settings) claude-cluster--hook-settings-path))
+
+(defun claude-cluster--install-hook-local ()
+  (dolist (f (list (cons claude-cluster--hook-script-path claude-cluster--hook-script)
+                   (cons claude-cluster--hook-settings-path claude-cluster--hook-settings)))
+    (let ((file (substitute-in-file-name (car f))))
+      (unless (and (file-readable-p file)
+                   (equal (with-temp-buffer (insert-file-contents file) (buffer-string))
+                          (cdr f)))
+        (make-directory (file-name-directory file) t)
+        (write-region (cdr f) nil file nil 'silent)))))
+
+(defun claude-cluster--tag-local-run (orig &rest args)
+  "Around `claude-code-run': tag the local Claude and load the id hook."
+  (let* ((root (claude-code-normalize-project-root (projectile-project-root)))
+         (claude-code-executable
+          (claude-cluster--claude-cmd claude-code-executable
+                                      (claude-cluster--tag "local" "" root))))
+    (claude-cluster--install-hook-local)
+    (apply orig args)))
+
+(advice-add 'claude-code-run :around #'claude-cluster--tag-local-run)
+
+(defun claude-cluster--entry-tag (e)
+  (claude-cluster--tag (plist-get e :where) (plist-get e :session) (plist-get e :dir)))
+
+(defun claude-cluster--entry-label (e)
+  (if (equal (plist-get e :where) "local")
+      (format "local %s" (plist-get e :dir))
+    (format "%s on %s" (plist-get e :session) (plist-get e :node))))
+
+(defun claude-cluster--entry-buffer (e)
+  "E's buffer if it is open with a live process."
+  (let ((b (get-buffer (if (equal (plist-get e :where) "local")
+                           (format "*claude:%s*" (plist-get e :dir))
+                         (claude-cluster--buffer-name (plist-get e :node)
+                                                      (plist-get e :session))))))
+    (and b (process-live-p (get-buffer-process b)) b)))
+
+(defun claude-cluster--open-sessions ()
+  "The Claude buffers open now, as saved entries."
+  (cl-loop for b in (buffer-list)
+           for name = (buffer-name b)
+           for node = (buffer-local-value 'claude-cluster--node b)
+           if node
+           collect (list :where (claude-cluster--where node) :node node
+                         :session (buffer-local-value 'claude-cluster--session b)
+                         :dir (buffer-local-value 'claude-cluster--dir b))
+           else if (and (string-match "\\`\\*claude:\\(.+\\)\\*\\'" name)
+                        (process-live-p (get-buffer-process b)))
+           collect (list :where "local" :session "" :dir (match-string 1 name))))
+
+(defun claude-cluster--pending-sessions ()
+  (when (eq claude-cluster--pending 'unread)
+    (setq claude-cluster--pending
+          (ignore-errors
+            (with-temp-buffer
+              (insert-file-contents claude-cluster-sessions-file)
+              (read (current-buffer))))))
+  claude-cluster--pending)
+
+(defun claude-cluster--save-sessions ()
+  "List the open Claude sessions, plus saved ones not dealt with yet."
+  (let ((all (cl-remove-duplicates
+              (append (claude-cluster--open-sessions) (claude-cluster--pending-sessions))
+              :test #'equal :key #'claude-cluster--entry-tag :from-end t)))
+    (if (null all)
+        (when (file-exists-p claude-cluster-sessions-file)
+          (delete-file claude-cluster-sessions-file))
+      (with-temp-file claude-cluster-sessions-file
+        (let ((print-length nil) (print-level nil))
+          (prin1 all (current-buffer)))))))
+
+(add-hook 'kill-emacs-hook #'claude-cluster--save-sessions)
+
+(defun claude-cluster--parse-id (s)
+  (and s (string-match "\\([0-9a-f]\\{8\\}\\(?:-[0-9a-f]\\{4\\}\\)\\{3\\}-[0-9a-f]\\{12\\}\\)[ \t\n\r]*\\'" s)
+       (match-string 1 s)))
+
+(defun claude-cluster--remote-id (host tag)
+  "Conversation id recorded for TAG on HOST, or nil."
+  (pcase-let ((`(,code . ,out)
+               (claude-cluster--ssh
+                host (format "cat \"$HOME/.claude/emacs-sessions/%s\" 2>/dev/null" tag))))
+    (and (zerop code) (claude-cluster--parse-id out))))
+
+(defun claude-cluster--restore-local (e)
+  (let* ((dir (plist-get e :dir))
+         (file (expand-file-name (claude-cluster--entry-tag e)
+                                 (substitute-in-file-name "$HOME/.claude/emacs-sessions")))
+         (id (and (file-readable-p file)
+                  (claude-cluster--parse-id
+                   (with-temp-buffer (insert-file-contents file) (buffer-string))))))
+    (if (not (file-directory-p (expand-file-name dir)))
+        (message "Not reopening Claude in %s: the directory is gone" dir)
+      (claude-cluster--install-hook-local)
+      (let ((default-directory (file-name-as-directory (expand-file-name dir)))
+            (vterm-shell (claude-cluster--claude-cmd
+                          claude-code-executable (claude-cluster--entry-tag e) (or id t))))
+        (with-current-buffer (get-buffer-create (format "*claude:%s*" dir))
+          (claude-code-vterm-mode))))))
+
+(defun claude-cluster--restore-moved (e id jobs)
+  "E's node no longer runs a job: ask where to resume it.
+Return non-nil once E is dealt with (resumed or dismissed)."
+  (let* ((session (plist-get e :session)) (dir (plist-get e :dir))
+         (cands (append
+                 (mapcar (lambda (j)
+                           (cons (format "%-10s %-8s %-30s %s left"
+                                         (plist-get j :node) (plist-get j :id)
+                                         (truncate-string-to-width (plist-get j :name) 30)
+                                         (plist-get j :left))
+                                 (plist-get j :node)))
+                         jobs)
+                 (list (cons "+ New job…" 'new)
+                       (cons "Later (ask again next time)" 'later)
+                       (cons "Forget it" 'forget))))
+         (choice (cdr (assoc (completing-read
+                              (format "%s's node %s has no job now; resume it on: "
+                                      session (plist-get e :node))
+                              cands nil t)
+                             cands))))
+    (pcase choice
+      ('later nil)
+      ('forget t)
+      ('new
+       (let ((jobid (claude-cluster--submit-job (claude-cluster--read-sbatch-args))))
+         (message "Submitted job %s for %s; it will open when the job starts" jobid session)
+         (claude-cluster--wait-for-job
+          jobid (lambda (n) (claude-cluster--open n session dir (or id t) t)))
+         t))
+      (node (claude-cluster--open node session dir (or id t) t) t))))
+
+;;;###autoload
+(defun claude-cluster-restore-sessions ()
+  "Offer to bring back the Claude sessions that were open when Emacs exited.
+Live tmux sessions are reattached; others resume their conversation.
+Sessions on hosts that can't be reached yet stay listed for next time."
+  (interactive)
+  (let ((entries (cl-remove-if #'claude-cluster--entry-buffer
+                               (claude-cluster--pending-sessions))))
+    (cond
+     ((null entries)
+      (setq claude-cluster--pending nil)
+      (when (called-interactively-p 'any)
+        (message "No Claude sessions waiting to be reopened")))
+     ((not (y-or-n-p (format "Reopen %d Claude session%s from last time (%s)? "
+                             (length entries) (if (cdr entries) "s" "")
+                             (mapconcat #'claude-cluster--entry-label entries ", "))))
+      (setq claude-cluster--pending nil))
+     (t
+      (let ((logged-in 'unknown) (jobs 'unknown) waiting (n 0))
+        (dolist (e entries)
+          (let* ((where (plist-get e :where)) (tag (claude-cluster--entry-tag e))
+                 (node (plist-get e :node)) (session (plist-get e :session))
+                 (dir (plist-get e :dir))
+                 (settled
+                  (condition-case err
+                      (cond
+                       ((equal where "local")
+                        (claude-cluster--restore-local e) t)
+                       ((not (equal where "cluster"))
+                        (when (zerop (let ((default-directory (expand-file-name "~/")))
+                                       (call-process "ssh" nil nil nil "-O" "check" node)))
+                          (claude-cluster--open
+                           node session dir (or (claude-cluster--remote-id node tag) t) t)
+                          t))
+                       (t
+                        (when (eq logged-in 'unknown)
+                          (setq logged-in (claude-cluster--logged-in-p)))
+                        (when logged-in
+                          (when (eq jobs 'unknown) (setq jobs (claude-cluster--running-jobs)))
+                          ;; home is shared, so the login node has the id file
+                          (let ((id (claude-cluster--remote-id claude-cluster-login-host tag)))
+                            (if (cl-find node jobs :key (lambda (j) (plist-get j :node))
+                                         :test #'equal)
+                                (progn (claude-cluster--open node session dir (or id t) t) t)
+                              (claude-cluster--restore-moved e id jobs))))))
+                    (error (message "Could not reopen %s: %s"
+                                    (claude-cluster--entry-label e)
+                                    (error-message-string err))
+                           nil))))
+            (if settled
+                (progn
+                  (setq claude-cluster--pending (delete e claude-cluster--pending))
+                  (when (claude-cluster--entry-buffer e) (setq n (1+ n))))
+              (push (claude-cluster--entry-label e) waiting))))
+        (message "%s%s"
+                 (if (> n 0) (format "Reopened %d Claude session%s (SPC a C l to pick one).  "
+                                     n (if (= n 1) "" "s"))
+                   "")
+                 (if waiting
+                     (format "Not yet: %s (not connected, or Later); M-x claude-cluster-restore-sessions to retry"
+                             (string-join (nreverse waiting) ", "))
+                   "")))))))
 
 (provide 'claude-cluster)
 ;;; claude-cluster.el ends here
