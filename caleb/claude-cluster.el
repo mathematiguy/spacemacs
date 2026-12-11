@@ -152,7 +152,10 @@ set -g status-right \"#H\"
 INPUT, if non-nil, is sent on stdin."
   (let ((default-directory (expand-file-name "~/")))
     (with-temp-buffer
-      (let ((args (list "-o" "BatchMode=yes" "-o" "ConnectTimeout=15" host cmd)))
+      ;; -T: no tty, overriding a global "RequestTTY yes", whose
+      ;; "Pseudo-terminal will not be allocated" warning would otherwise be
+      ;; mixed into OUTPUT and parsed as data.
+      (let ((args (list "-T" "-o" "BatchMode=yes" "-o" "ConnectTimeout=15" host cmd)))
         (when input (insert input))
         (cons (if input
                   (apply #'call-process-region (point-min) (point-max)
@@ -196,8 +199,9 @@ If not, open a vterm where you can do the 2FA, and abort."
     (unless (zerop code) (user-error "squeue failed: %s" out))
     (cl-loop for line in (split-string out "\n" t)
              for (node id name left) = (split-string line "|")
-             ;; skip multi-node allocations like cn-a[001-002]
-             unless (string-match-p "[][,]" node)
+             ;; skip stray non-squeue lines (ssh warnings, banners) and
+             ;; multi-node allocations like cn-a[001-002]
+             unless (or (null left) (string-match-p "[][,]" node))
              collect (list :node node :id id :name name :left left))))
 
 (defun claude-cluster--submit-job (&optional args)
@@ -229,28 +233,66 @@ ARGS defaults to `claude-cluster-sbatch-args'."
           (split-string-and-unquote str))
       (cdr (assoc choice claude-cluster-node-presets)))))
 
+(defcustom claude-cluster-wait-interval 30
+  "Seconds between checks while a new holder job waits for a node."
+  :type 'integer)
+
 (defun claude-cluster--wait-for-job (jobid callback &optional start)
-  "Poll JOBID until it runs, then call CALLBACK with its node."
-  (let* ((start (or start (float-time)))
-         (out (cdr (claude-cluster--login
-                    (format "squeue -h -j %s -o '%%T|%%N'" jobid))))
-         (fields (split-string out "|")))
-    (pcase (car fields)
-      ("RUNNING"
-       (message "Job %s running on %s" jobid (cadr fields))
-       ;; give sshd / pam_slurm_adopt a moment
-       (run-at-time 3 nil callback (cadr fields)))
-      ((or "PENDING" "CONFIGURING")
-       (message "Job %s %s (%ds)… it keeps queueing if you do other things"
-                jobid (car fields) (round (- (float-time) start)))
-       (run-at-time 5 nil #'claude-cluster--wait-for-job jobid callback start))
-      (_ (message "Job %s did not start (state: %s)" jobid
-                  (if (string-empty-p out) "gone" out))))))
+  "Poll JOBID in the background until it runs, then call CALLBACK with its node.
+Each check is an asynchronous ssh to the login node, so Emacs never blocks."
+  (let ((start (or start (float-time)))
+        (default-directory (expand-file-name "~/")))
+    (make-process
+     :name (format "squeue-wait-%s" jobid)
+     :buffer (generate-new-buffer " *claude-cluster-wait*")
+     :command (list "ssh" "-q" "-o" "BatchMode=yes" "-o" "ConnectTimeout=15"
+                    claude-cluster-login-host
+                    (format "squeue -h -j %s -o '%%T|%%N|%%r|%%S'" jobid))
+     :connection-type 'pipe
+     :noquery t
+     :sentinel
+     (lambda (proc _event)
+       (unless (process-live-p proc)
+         (let* ((out (with-current-buffer (process-buffer proc)
+                       (string-trim (buffer-string))))
+                (fields (split-string out "|")))
+           (kill-buffer (process-buffer proc))
+           (pcase (car fields)
+             ("RUNNING"
+              (message "Job %s running on %s" jobid (nth 1 fields))
+              ;; give sshd / pam_slurm_adopt a moment
+              (run-at-time 3 nil callback (nth 1 fields)))
+             ((or "PENDING" "CONFIGURING")
+              (let ((reason (nth 2 fields))
+                    (est (nth 3 fields)))
+                (message "Job %s still waiting for a node (%s, %s so far%s); checking every %ds, keep working"
+                         jobid (if (member reason '(nil "" "None")) (car fields) reason)
+                         (format-seconds "%h:%02m:%02s" (- (float-time) start))
+                         (if (and est (string-match-p "\\`[0-9]" est))
+                             (format ", Slurm estimates %s" (replace-regexp-in-string "T" " " est))
+                           "")
+                         claude-cluster-wait-interval))
+              (run-at-time claude-cluster-wait-interval nil
+                           #'claude-cluster--wait-for-job jobid callback start))
+             (_ (message "Job %s did not start (state: %s)" jobid
+                         (if (string-empty-p out) "gone" out)))))))))
+  nil)
 
 ;;;; Sessions
 
 (defun claude-cluster--buffer-name (node session)
   (format "*claude@%s:%s*" node session))
+
+(defun claude-cluster--claude-code-buffer-name (orig)
+  "In a cluster session buffer, return the buffer's own name.
+claude-code's anti-flicker filter calls `claude-code-buffer-name' on every
+chunk of terminal output.  In these buffers `default-directory' is a TRAMP
+path on the node, so finding the project root meant ssh round trips per
+chunk, which pinned Emacs at 100% CPU while Claude streamed.  The name
+never matched anyway, so the anti-flicker buffering never ran here."
+  (if claude-cluster--node (buffer-name) (funcall orig)))
+
+(advice-add 'claude-code-buffer-name :around #'claude-cluster--claude-code-buffer-name)
 
 (defun claude-cluster--open (node session dir &optional continue noselect)
   "Attach to (creating if needed) tmux SESSION on NODE in DIR.
@@ -283,17 +325,6 @@ is a session id.  With NOSELECT, don't display the buffer; return it."
           ;; Helm / find-file / dired from here browse the node.
           (setq default-directory (claude-cluster--tramp-dir node dir)))
         (if noselect buf (pop-to-buffer buf))))))
-(defun claude-cluster--claude-code-buffer-name (orig)
-  "In a cluster session buffer, return the buffer's own name.
-claude-code's anti-flicker filter calls `claude-code-buffer-name' on every
-chunk of terminal output.  In these buffers `default-directory' is a TRAMP
-path on the node, so finding the project root meant ssh round trips per
-chunk, which pinned Emacs at 100% CPU while Claude streamed.  The name
-never matched anyway, so the anti-flicker buffering never ran here."
-  (if claude-cluster--node (buffer-name) (funcall orig)))
-
-(advice-add 'claude-code-buffer-name :around #'claude-cluster--claude-code-buffer-name)
-
 
 (defun claude-cluster--start-script (session dir cmd)
   "Remote shell script: attach to tmux SESSION in DIR running CMD.
@@ -593,13 +624,20 @@ started on it with `claude-cluster-new'."
 
 (defun claude-cluster-node-shell ()
   "Open a terminal on this PC, an ssh host (e.g. ngahere) or a cluster node.
-Cluster nodes are listed only while you're logged in to the cluster."
+Cluster nodes are listed only while you're logged in to the cluster; when
+you're not, a \"log in\" entry opens the 2FA login instead.  The last
+entry allocates a new node, as `claude-cluster-start-node' does."
   (interactive)
   (let* ((pc "This PC")
-         (jobs (when (claude-cluster--logged-in-p)
+         (logged-in (claude-cluster--logged-in-p))
+         (jobs (when logged-in
                  (ignore-errors (claude-cluster--running-jobs))))
          (cands (append
                  (list (cons pc 'local))
+                 (unless logged-in
+                   (list (cons (format "cluster  log in to %s to list your nodes"
+                                       claude-cluster-login-host)
+                               'login)))
                  (mapcar (lambda (h) (cons (format "ssh      %s" h) h))
                          (claude-cluster--ssh-hosts))
                  (mapcar (lambda (j)
@@ -610,22 +648,26 @@ Cluster nodes are listed only while you're logged in to the cluster."
                                  (plist-get j :node)))
                          (cl-remove-if-not
                           (lambda (j) (claude-cluster--node-p (plist-get j :node)))
-                          jobs))))
+                          jobs))
+                 (list (cons "cluster  start a new node (CPU/GPU)…" 'start))))
          (default (if (assoc claude-cluster-last-shell-target cands)
                       claude-cluster-last-shell-target pc))
          (choice (completing-read (format "Terminal on (%s): " default)
                                   cands nil t nil nil default))
          (target (cdr (assoc choice cands))))
-    (setq claude-cluster-last-shell-target choice)
-    (if (eq target 'local)
-        (let ((default-directory (expand-file-name "~/")))
-          (vterm "*shell@local*"))
-      (claude-cluster--open-shell target))))
+    (unless (memq target '(login start))
+      (setq claude-cluster-last-shell-target choice))
+    (pcase target
+      ('local (let ((default-directory (expand-file-name "~/")))
+                (vterm "*shell@local*")))
+      ('login (claude-cluster--ensure-login))
+      ('start (claude-cluster-start-node))
+      (_ (claude-cluster--open-shell target)))))
 
 ;;;; squeue buffer
 
 (defcustom claude-cluster-squeue-format
-  "%.10i %.9P %.30j %.2t %.10M %.10L %.4D %.4C %.8m %R"
+  "%.10i %.9P %.30j %.2t %.10M %.10L %.4D %.4C %.8m %.16b %R"
   "Format passed to squeue -o for `claude-cluster-squeue'."
   :type 'string)
 
@@ -758,6 +800,10 @@ Refreshes only happen while the buffer is visible."
       (unless (derived-mode-p 'claude-cluster-squeue-mode)
         (claude-cluster-squeue-mode)
         (insert "Loading squeue…\n"))
+      ;; A new buffer inherits the current buffer's directory; opened from a
+      ;; cluster session that is a TRAMP path, and every 2s redisplay (mode
+      ;; line, projectile) then went over ssh to the node, pinning the CPU.
+      (setq default-directory (expand-file-name "~/"))
       (claude-cluster--squeue-start-timer)
       (claude-cluster-squeue-refresh))
     (pop-to-buffer buf)))
@@ -800,10 +846,6 @@ exit 0
 
 (defvar claude-cluster-sessions-file
   (expand-file-name "claude-sessions.eld"
-      ;; A new buffer inherits the current buffer's directory; opened from a
-      ;; cluster session that is a TRAMP path, and every 2s redisplay (mode
-      ;; line, projectile) then went over ssh to the node, pinning the CPU.
-      (setq default-directory (expand-file-name "~/"))
                     (if (boundp 'spacemacs-cache-directory)
                         spacemacs-cache-directory
                       user-emacs-directory))

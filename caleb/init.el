@@ -974,7 +974,7 @@ before packages are loaded."
       "aCd" 'claude-cluster-dired                  ; session dir via login node
       "aCj" 'claude-cluster-squeue                 ; your squeue in a buffer
       "aCs" 'claude-cluster-start-node             ; allocate a node (CPU/GPU) + shell
-      "aCt" 'claude-cluster-node-shell)            ; shell on one of your job nodes
+      "aCt" 'claude-cluster-node-shell)            ; terminal: PC, ssh host, job node, or new node
     (dolist (fn '(claude-cluster-new claude-cluster-sessions
                   claude-cluster-kill-session claude-cluster-end-job
                   claude-cluster-dired claude-cluster-start-node
