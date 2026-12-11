@@ -580,6 +580,32 @@ Home is shared, so this keeps working after the compute job ends."
 
 ;;;; Plain nodes (no Claude)
 
+(defvar-local claude-cluster--shell-node nil
+  "Node (or ssh host) the vterm in this buffer is logged in to.")
+
+(defun claude-cluster-shell-cd (dir)
+  "Point `default-directory' at DIR on this buffer's node.
+The remote shell calls this from its prompt (see
+`claude-cluster--shell-rc'), so find-file / dired follow its cd's."
+  (when claude-cluster--shell-node
+    (setq default-directory (claude-cluster--tramp-dir claude-cluster--shell-node dir)
+          list-buffers-directory default-directory)))
+
+(with-eval-after-load 'vterm
+  (add-to-list 'vterm-eval-cmds '("claude-cluster-shell-cd" claude-cluster-shell-cd)))
+
+(defconst claude-cluster--shell-rc
+  "[ -f /etc/profile ] && . /etc/profile
+if [ -f ~/.bash_profile ]; then . ~/.bash_profile
+elif [ -f ~/.bash_login ]; then . ~/.bash_login
+elif [ -f ~/.profile ]; then . ~/.profile
+elif [ -f ~/.bashrc ]; then . ~/.bashrc; fi
+__claude_cluster_cd() { printf '\\e]51;Eclaude-cluster-shell-cd \"%s\"\\e\\\\' \"$PWD\"; }
+PROMPT_COMMAND=\"__claude_cluster_cd${PROMPT_COMMAND:+;$PROMPT_COMMAND}\""
+  "Bash startup for node shells: a login shell's files, then report $PWD.
+Each prompt sends the directory to Emacs (vterm's OSC 51;E message),
+which calls `claude-cluster-shell-cd'.")
+
 (defun claude-cluster--open-shell (node)
   "Open (or switch to) a vterm ssh'd into NODE."
   (let* ((bufname (format "*shell@%s*" node))
@@ -588,11 +614,15 @@ Home is shared, so this keeps working after the compute job ends."
         (pop-to-buffer existing)
       (when existing (kill-buffer existing))
       (let* ((default-directory (expand-file-name "~/"))
-             (vterm-shell (format "ssh -t %s" (claude-cluster--host node)))
+             (remote (format "exec bash --rcfile <(printf '%%s\\n' %s) -i"
+                             (shell-quote-argument claude-cluster--shell-rc)))
+             (vterm-shell (format "ssh -t %s %s" (claude-cluster--host node)
+                                  (shell-quote-argument remote)))
              (buf (vterm bufname)))
-        ;; find-file / dired from this buffer browse the node
+        ;; find-file / dired from this buffer browse the node, following cd
         (with-current-buffer buf
-          (setq default-directory (claude-cluster--tramp-dir node "~")))
+          (setq claude-cluster--shell-node node
+                default-directory (claude-cluster--tramp-dir node "~")))
         buf))))
 
 (defun claude-cluster--node-ready (node)
