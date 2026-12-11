@@ -283,6 +283,17 @@ is a session id.  With NOSELECT, don't display the buffer; return it."
           ;; Helm / find-file / dired from here browse the node.
           (setq default-directory (claude-cluster--tramp-dir node dir)))
         (if noselect buf (pop-to-buffer buf))))))
+(defun claude-cluster--claude-code-buffer-name (orig)
+  "In a cluster session buffer, return the buffer's own name.
+claude-code's anti-flicker filter calls `claude-code-buffer-name' on every
+chunk of terminal output.  In these buffers `default-directory' is a TRAMP
+path on the node, so finding the project root meant ssh round trips per
+chunk, which pinned Emacs at 100% CPU while Claude streamed.  The name
+never matched anyway, so the anti-flicker buffering never ran here."
+  (if claude-cluster--node (buffer-name) (funcall orig)))
+
+(advice-add 'claude-code-buffer-name :around #'claude-cluster--claude-code-buffer-name)
+
 
 (defun claude-cluster--start-script (session dir cmd)
   "Remote shell script: attach to tmux SESSION in DIR running CMD.
@@ -789,6 +800,10 @@ exit 0
 
 (defvar claude-cluster-sessions-file
   (expand-file-name "claude-sessions.eld"
+      ;; A new buffer inherits the current buffer's directory; opened from a
+      ;; cluster session that is a TRAMP path, and every 2s redisplay (mode
+      ;; line, projectile) then went over ssh to the node, pinning the CPU.
+      (setq default-directory (expand-file-name "~/"))
                     (if (boundp 'spacemacs-cache-directory)
                         spacemacs-cache-directory
                       user-emacs-directory))

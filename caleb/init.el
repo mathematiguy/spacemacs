@@ -760,6 +760,17 @@ Files that can't be offered now stay listed; run this again later."
                   (setq recentf-list (seq-remove #'file-remote-p recentf-list)))))
   (with-eval-after-load 'projectile
     (setq projectile-ignored-project-function #'file-remote-p)
+    ;; Never look for a project root on a remote (TRAMP) directory.  Mode
+    ;; lines, process filters and other background code call this on every
+    ;; redisplay or chunk of output; in a buffer on a cluster node each call
+    ;; is several ssh round trips, and a slow connection froze Emacs at 100%
+    ;; CPU until C-g (2026-12-10).  Projectile commands just don't treat
+    ;; remote buffers as projects; find-file and dired still browse the node.
+    (advice-add 'projectile-project-root :around
+                (lambda (orig &optional dir)
+                  (unless (file-remote-p (or dir default-directory))
+                    (funcall orig dir)))
+                '((name . my/projectile-skip-remote)))
     (advice-add 'projectile-load-known-projects :after
                 (lambda (&rest _)
                   (setq projectile-known-projects
@@ -801,7 +812,13 @@ before packages are loaded."
     (setq desktop-files-not-to-save "^/[^/:]*:")
 
     ;; Don't keep any connection history for remote hosts
-    (setq tramp-histfile-override "/dev/null"))
+    (setq tramp-histfile-override "/dev/null")
+
+    ;; Don't let version control probe remote directories (another source
+    ;; of synchronous ssh round trips from background code).
+    (setq vc-ignore-dir-regexp
+          (format "\\(%s\\)\\|\\(%s\\)"
+                  vc-ignore-dir-regexp tramp-file-name-regexp)))
 
   ;; Let TRAMP reuse the ssh connections from ~/.ssh/config (ControlMaster)
   ;; instead of forcing its own ControlPath, which made every TRAMP access
@@ -974,7 +991,10 @@ before packages are loaded."
     (advice-add 'claude-code-normalize-project-root :filter-args
                 (lambda (args)
                   (list (or (car args)
-                            (expand-file-name default-directory)))))
+                            ;; expanding a remote ~ asks the host over ssh
+                            (if (file-remote-p default-directory)
+                                default-directory
+                              (expand-file-name default-directory))))))
     ;; Batch Claude's input-box redraws to avoid flicker.
     (setq claude-code-vterm-buffer-multiline-output t
           claude-code-vterm-multiline-delay 0.016)
