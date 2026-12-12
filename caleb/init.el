@@ -748,7 +748,29 @@ Files that can't be offered now stay listed; run this again later."
              (message "Reopened %d remote file%s (see SPC b b)"
                       opened (if (= opened 1) "" "s"))))))
   ;; After startup has settled, so the prompt isn't lost behind the home buffer.
-  (run-with-idle-timer 0.5 nil #'my/offer-desktop-restore)
+  ;; Under `emacs --daemon' there is no frame to ask in: a prompt then blocks
+  ;; the daemon on its invisible terminal and no client frame ever appears.
+  ;; So wait for the first client frame and ask there.
+  (defun my/offer-desktop-restore-in-first-frame ()
+    (remove-hook 'server-after-make-frame-hook
+                 #'my/offer-desktop-restore-in-first-frame)
+    (run-with-idle-timer 0.5 nil #'my/offer-desktop-restore))
+  (if (daemonp)
+      (add-hook 'server-after-make-frame-hook
+                #'my/offer-desktop-restore-in-first-frame)
+    (run-with-idle-timer 0.5 nil #'my/offer-desktop-restore))
+
+  ;; Spacemacs core's home buffer calls the function `projectile-known-projects'
+  ;; (projectile >= 2.9); older projectile only has the variable, and the
+  ;; failed autoload makes every new client frame error out.  Supply it.
+  (with-eval-after-load 'projectile
+    (when (or (not (fboundp 'projectile-known-projects))
+              (autoloadp (symbol-function 'projectile-known-projects)))
+      (defun projectile-known-projects ()
+        "Known projects, loading them from file on first use."
+        (unless projectile-known-projects
+          (ignore-errors (projectile-load-known-projects)))
+        projectile-known-projects)))
 
   ;; Drop remote files from recent files and remote dirs from known
   ;; projects, so the home buffer never touches a dead host.
