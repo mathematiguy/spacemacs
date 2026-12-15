@@ -631,10 +631,14 @@ PROMPT_COMMAND=\"__claude_cluster_cd${PROMPT_COMMAND:+;$PROMPT_COMMAND}\""
 Each prompt sends the directory to Emacs (vterm's OSC 51;E message),
 which calls `claude-cluster-shell-cd'.")
 
-(defun claude-cluster--open-shell (node)
-  "Open (or switch to) a vterm ssh'd into NODE."
+(defun claude-cluster--open-shell (node &optional new)
+  "Open (or switch to) a vterm ssh'd into NODE.
+With NEW, always open another terminal (*shell@NODE*<2>, …)."
   (let* ((bufname (format "*shell@%s*" node))
          (existing (get-buffer bufname)))
+    (when (and new existing (get-buffer-process existing))
+      (setq bufname (generate-new-buffer-name bufname)
+            existing nil))
     (if (and existing (get-buffer-process existing))
         (pop-to-buffer existing)
       (when existing (kill-buffer existing))
@@ -677,12 +681,14 @@ started on it with `claude-cluster-new'."
 (with-eval-after-load 'savehist
   (add-to-list 'savehist-additional-variables 'claude-cluster-last-shell-target))
 
-(defun claude-cluster-node-shell ()
+(defun claude-cluster-node-shell (&optional new)
   "Open a terminal on this PC, an ssh host (e.g. ngahere) or a cluster node.
 Cluster nodes are listed only while you're logged in to the cluster; when
 you're not, a \"log in\" entry opens the 2FA login instead.  The last
-entry allocates a new node, as `claude-cluster-start-node' does."
-  (interactive)
+entry allocates a new node, as `claude-cluster-start-node' does.
+With a prefix argument NEW, open another terminal even if one is
+already open there, instead of switching to it."
+  (interactive "P")
   (let* ((pc "This PC")
          (logged-in (claude-cluster--logged-in-p))
          (jobs (when logged-in
@@ -714,10 +720,11 @@ entry allocates a new node, as `claude-cluster-start-node' does."
       (setq claude-cluster-last-shell-target choice))
     (pcase target
       ('local (let ((default-directory (expand-file-name "~/")))
-                (vterm "*shell@local*")))
+                (vterm (if new (generate-new-buffer-name "*shell@local*")
+                         "*shell@local*"))))
       ('login (claude-cluster--ensure-login))
       ('start (claude-cluster-start-node))
-      (_ (claude-cluster--open-shell target)))))
+      (_ (claude-cluster--open-shell target new)))))
 
 ;;;; squeue buffer
 
@@ -837,13 +844,14 @@ Refreshes only happen while the buffer is visible."
       (claude-cluster--login (format "scancel %s" (shell-quote-argument (car job))))
       (claude-cluster-squeue-refresh))))
 
-(defun claude-cluster-squeue-shell ()
-  "Open a shell on the node of the running job on this line."
-  (interactive)
+(defun claude-cluster-squeue-shell (&optional new)
+  "Open a shell on the node of the running job on this line.
+With a prefix argument NEW, open another one even if a shell there is open."
+  (interactive "P")
   (let ((job (claude-cluster--squeue-job-at-point)))
     (unless (and job (claude-cluster--node-p (cdr job)))
       (user-error "No running single-node job on this line"))
-    (claude-cluster--open-shell (cdr job))))
+    (claude-cluster--open-shell (cdr job) new)))
 
 ;;;###autoload
 (defun claude-cluster-squeue ()
