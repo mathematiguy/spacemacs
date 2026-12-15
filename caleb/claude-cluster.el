@@ -309,6 +309,7 @@ is a session id.  With NOSELECT, don't display the buffer; return it."
                    claude-cluster-claude-command
                    (claude-cluster--tag (claude-cluster--where node) session dir)
                    continue))
+             (cmd (if (claude-cluster--node-p node) (claude-cluster--with-env cmd) cmd))
              (script (claude-cluster--start-script session dir cmd))
              (vterm-shell (format "ssh -t %s %s"
                                   (claude-cluster--host node)
@@ -325,6 +326,30 @@ is a session id.  With NOSELECT, don't display the buffer; return it."
           ;; Helm / find-file / dired from here browse the node.
           (setq default-directory (claude-cluster--tramp-dir node dir)))
         (if noselect buf (pop-to-buffer buf))))))
+
+(defcustom claude-cluster-env-file "cluster/env"
+  "Script, relative to the project's git root, sourced before Claude on cluster nodes.
+Typically module loads, conda activate and secrets.  nil to never source one."
+  :type '(choice (const :tag "None" nil) string))
+
+(defun claude-cluster--with-env (cmd)
+  "Wrap shell CMD to source `claude-cluster-env-file' first, if the project has it.
+It is sourced in a child interactive bash (so .bashrc's conda setup is there)
+which then execs CMD: a script that calls `exit', e.g. on a wrong secrets
+password, ends only that bash and leaves the pane's shell at a prompt, where
+the command is in history to retry.  CLUSTER_NO_SECRETS=1 is exported
+first: the project's env script then skips loading secrets (tokens), so
+they never reach Claude's environment."
+  (if (not claude-cluster-env-file)
+      cmd
+    (let ((f (shell-quote-argument claude-cluster-env-file))
+          (root "\"$(git rev-parse --show-toplevel 2>/dev/null || pwd)\""))
+      (format "if [ -f %s/%s ]; then bash -ic %s; else %s; fi"
+              root f
+              (shell-quote-argument
+               (format "export CLUSTER_NO_SECRETS=1; cd %s && source %s; cd - >/dev/null; exec %s"
+                       root f cmd))
+              cmd))))
 
 (defun claude-cluster--start-script (session dir cmd)
   "Remote shell script: attach to tmux SESSION in DIR running CMD.
