@@ -810,11 +810,26 @@ Refreshes only happen while the buffer is visible."
     (forward-line (max 0 (1- line)))))
 
 (defun claude-cluster--squeue-tick (buf)
-  "Timer callback: refresh BUF if it's visible, stop if it's gone."
-  (if (not (buffer-live-p buf))
-      nil
-    (when (get-buffer-window buf t)
-      (with-current-buffer buf (claude-cluster-squeue-refresh t)))))
+  "Timer callback: refresh BUF if it's visible, stop if it's gone.
+Only while the ssh master to the login node is up: without it every tick
+would be a fresh login attempt (all night, if the buffer is left open)."
+  (when (and (buffer-live-p buf) (get-buffer-window buf t))
+    (with-current-buffer buf
+      (if (claude-cluster--logged-in-p)
+          (claude-cluster-squeue-refresh t)
+        (claude-cluster--squeue-show-logged-out)))))
+
+(defun claude-cluster--squeue-show-logged-out ()
+  "Note in the header that auto-refresh is paused until you log in again."
+  (let ((inhibit-read-only t)
+        (note (propertize
+               (format "Not logged in to %s: auto-refresh paused (log in, e.g. SPC a C t, then g)"
+                       claude-cluster-login-host)
+               'face 'warning)))
+    (save-excursion
+      (goto-char (point-min))
+      (unless (looking-at-p "Not logged in")
+        (insert note "\n")))))
 
 (defun claude-cluster--squeue-start-timer ()
   (when (timerp claude-cluster--squeue-timer)

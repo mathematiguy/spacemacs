@@ -14,6 +14,13 @@
 ;; loaded), the buffer is reverted, keeping its page.  An unreachable host
 ;; just means a failed background ssh; Emacs never blocks on it.
 ;;
+;; A check never opens a new login, though: hosts reached through a
+;; ProxyJump (the cluster nodes, via the 2FA login node) are only checked
+;; while an ssh master to the node or the jump host is up, and failed
+;; checks back off (up to `remote-pdf-revert-max-backoff').  Otherwise a
+;; PDF left open overnight, after the cluster login lapsed, meant a fresh
+;; login attempt to the cluster every few seconds until morning.
+;;
 ;; Turned on for remote ssh/scp/rsync files from `pdf-view-mode-hook'.
 ;; Toggle a buffer with M-x remote-pdf-revert-mode.
 
@@ -33,13 +40,57 @@
   "TRAMP methods whose host can be reached with plain ssh."
   :type '(repeat string))
 
+(defcustom remote-pdf-revert-max-backoff 600
+  "Most seconds to wait between checks after the host stopped answering."
+  :type 'number)
+
 (defvar remote-pdf-revert--timer nil)
+
+(defvar remote-pdf-revert--jump-cache (make-hash-table :test #'equal)
+  "ssh args -> ProxyJump host from ssh's config, or `none'.")
 
 (defvar-local remote-pdf-revert--mtime nil
   "Remote mtime (string) the buffer's contents are from.")
 (defvar-local remote-pdf-revert--pending nil
   "A new mtime seen once, waiting one check to make sure it's stable.")
 (defvar-local remote-pdf-revert--proc nil)
+(defvar-local remote-pdf-revert--failures 0
+  "Checks in a row that couldn't reach the host.")
+(defvar-local remote-pdf-revert--next-check 0
+  "`float-time' before which this buffer isn't checked again.")
+
+(defun remote-pdf-revert--ssh-ok (&rest args)
+  "Run ssh with ARGS locally (e.g. -O check); non-nil if it exits 0."
+  (let ((default-directory (expand-file-name "~/")))
+    (zerop (apply #'call-process "ssh" nil nil nil args))))
+
+(defun remote-pdf-revert--jump-host (args)
+  "The ProxyJump host ssh's config gives for ssh ARGS, or nil."
+  (let ((jump (gethash args remote-pdf-revert--jump-cache)))
+    (unless jump
+      (setq jump
+            (or (let ((default-directory (expand-file-name "~/")))
+                  (with-temp-buffer
+                    (and (zerop (apply #'call-process "ssh" nil t nil "-G" args))
+                         (progn (goto-char (point-min))
+                                (re-search-forward "^proxyjump \\([^ \n]+\\)$" nil t))
+                         (not (equal (match-string 1) "none"))
+                         (match-string 1))))
+                'none))
+      (puthash args jump remote-pdf-revert--jump-cache))
+    (unless (eq jump 'none) jump)))
+
+(defun remote-pdf-revert--may-connect-p (args)
+  "Non-nil if a check with ssh ARGS can't start a new login on a jump host.
+Fine if a master to the host itself is up, or, for a host behind a
+ProxyJump, if one to the jump host is (a single hop only; anything
+fancier is never polled).  Direct hosts are always fine: BatchMode
+keeps their check from prompting, and failures back off."
+  (let ((jump (remote-pdf-revert--jump-host args)))
+    (or (null jump)
+        (apply #'remote-pdf-revert--ssh-ok "-O" "check" args)
+        (and (not (string-match-p "," jump))
+             (remote-pdf-revert--ssh-ok "-O" "check" jump)))))
 
 (defun remote-pdf-revert--target (file)
   "Return (SSH-ARGS . REMOTE-PATH) for FILE, or nil if plain ssh won't do."
@@ -65,8 +116,13 @@
   "Start a background mtime check for BUF."
   (with-current-buffer buf
     (let ((target (remote-pdf-revert--target buffer-file-name)))
-      (if (not target)
-          (remote-pdf-revert-mode -1)
+      (cond
+       ((not target) (remote-pdf-revert-mode -1))
+       ((not (remote-pdf-revert--may-connect-p (car target)))
+        ;; e.g. the cluster login lapsed: wait, without trying to log in
+        (setq remote-pdf-revert--next-check
+              (+ (float-time) (* 10 remote-pdf-revert-interval))))
+       (t
         (let ((default-directory (expand-file-name "~/")))
           (setq remote-pdf-revert--proc
                 (make-process
@@ -80,13 +136,24 @@
                  :connection-type 'pipe
                  :sentinel (lambda (proc _event)
                              (unless (process-live-p proc)
-                               (remote-pdf-revert--done proc buf))))))))))
+                               (remote-pdf-revert--done proc buf)))))))))))
 
 (defun remote-pdf-revert--done (proc buf)
   "Act on the finished check PROC for BUF."
   (let ((out (with-current-buffer (process-buffer proc) (buffer-string)))
         (ok (zerop (process-exit-status proc))))
     (kill-buffer (process-buffer proc))
+    (when (buffer-live-p buf)
+      (with-current-buffer buf
+        ;; 255 is ssh's own failure (host unreachable, auth refused): back off
+        (if (/= (process-exit-status proc) 255)
+            (setq remote-pdf-revert--failures 0)
+          (setq remote-pdf-revert--failures (1+ remote-pdf-revert--failures)
+                remote-pdf-revert--next-check
+                (+ (float-time)
+                   (min remote-pdf-revert-max-backoff
+                        (* remote-pdf-revert-interval
+                           (expt 2 (min remote-pdf-revert--failures 10)))))))))
     (when (and ok (buffer-live-p buf)
                (string-match "^\\([0-9]+\\)[ \t]*\n?\\'" out))
       (let ((mtime (match-string 1 out)))
@@ -114,6 +181,8 @@
       (when (buffer-local-value 'remote-pdf-revert-mode buf)
         (setq any t)
         (when (and (get-buffer-window buf t)
+                   (>= (float-time)
+                       (buffer-local-value 'remote-pdf-revert--next-check buf))
                    (not (process-live-p
                          (buffer-local-value 'remote-pdf-revert--proc buf))))
           (remote-pdf-revert--check buf))))
@@ -129,7 +198,9 @@ Checks run in the background only while the buffer is visible."
   (if remote-pdf-revert-mode
       (progn
         (setq remote-pdf-revert--mtime nil
-              remote-pdf-revert--pending nil)
+              remote-pdf-revert--pending nil
+              remote-pdf-revert--failures 0
+              remote-pdf-revert--next-check 0)
         (unless (timerp remote-pdf-revert--timer)
           (setq remote-pdf-revert--timer
                 (run-with-timer remote-pdf-revert-interval remote-pdf-revert-interval
