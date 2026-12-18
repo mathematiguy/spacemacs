@@ -7,7 +7,7 @@
 ;; has gone away makes Emacs hang trying to ssh there every few seconds.
 ;;
 ;; This brings back reverting for PDFs (e.g. ones LaTeX rebuilds on a
-;; cluster node) without that risk.  Every few seconds, each remote PDF
+;; cluster node) without that risk.  Every second, each remote PDF
 ;; buffer that's shown in a window gets its mtime checked by a background
 ;; `ssh HOST stat' that Emacs doesn't wait on.  When the mtime changes and
 ;; then holds still for one more check (so a half-written PDF isn't
@@ -32,7 +32,7 @@
   "Reload remote PDF buffers when the file changes."
   :group 'files)
 
-(defcustom remote-pdf-revert-interval 3
+(defcustom remote-pdf-revert-interval 1
   "Seconds between checks of visible remote PDF buffers."
   :type 'number)
 
