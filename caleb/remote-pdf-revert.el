@@ -165,14 +165,29 @@ keeps their check from prompting, and failures back off."
             (setq remote-pdf-revert--pending nil))
            ((not (equal mtime remote-pdf-revert--pending))
             (setq remote-pdf-revert--pending mtime)) ; changed; wait one more check
-           ((not (buffer-modified-p))
-            (setq remote-pdf-revert--mtime mtime
-                  remote-pdf-revert--pending nil)
+           ((buffer-modified-p))
+           ;; This runs from a process sentinel, which can fire while TRAMP
+           ;; is waiting on this host's connection for something else;
+           ;; reverting then is a reentrant TRAMP call.  Leave the new
+           ;; mtime pending so the next check tries again.
+           ((remote-pdf-revert--tramp-busy-p buffer-file-name))
+           (t
             (condition-case err
                 (progn (revert-buffer t t t)
+                       (setq remote-pdf-revert--mtime mtime
+                             remote-pdf-revert--pending nil)
                        (message "Reloaded %s" (buffer-name)))
-              (error (message "Couldn't reload %s: %s"
+              (remote-file-error nil)   ; TRAMP busy after all: retry next check
+              (error (setq remote-pdf-revert--mtime mtime
+                           remote-pdf-revert--pending nil)
+                     (message "Couldn't reload %s: %s"
                               (buffer-name) (error-message-string err)))))))))))
+
+(defun remote-pdf-revert--tramp-busy-p (file)
+  "Non-nil if TRAMP is in the middle of using FILE's connection."
+  (when-let* ((proc (ignore-errors
+                      (tramp-get-connection-process (tramp-dissect-file-name file)))))
+    (tramp-get-connection-property proc "locked")))
 
 (defun remote-pdf-revert--tick ()
   "Check every visible remote PDF buffer; stop the timer if there are none."
