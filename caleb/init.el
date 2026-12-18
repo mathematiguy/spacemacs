@@ -652,7 +652,16 @@ If you are unsure, try setting them in `dotspacemacs/user-config' first."
     (expand-file-name "remote-files.eld" spacemacs-cache-directory))
   (defvar my/remote-files-pending 'unread
     "Remote files from the last session not yet reopened or declined.")
-  (defconst my/cluster-login-host "mila")
+  ;; Compute-node name regexp -> login host, per cluster.  Mirrors
+  ;; `claude-cluster-clusters' (caleb/claude-cluster.el), which isn't loaded
+  ;; yet at startup.
+  (defconst my/cluster-login-hosts
+    '(("\\`cn-[a-z][0-9]+\\'" . "mila")
+      ("\\`\\(lca[a-z0-9]\\{4\\}\\|lg[a-z0-9]\\{5\\}\\)\\'" . "lynx")))
+
+  (defun my/cluster-login-host (node)
+    "Login host of the cluster NODE belongs to, or nil."
+    (cdr (seq-find (lambda (c) (string-match-p (car c) node)) my/cluster-login-hosts)))
 
   (defun my/remote-files-pending ()
     (when (eq my/remote-files-pending 'unread)
@@ -678,12 +687,12 @@ If you are unsure, try setting them in `dotspacemacs/user-config' first."
     (let ((default-directory (expand-file-name "~/")))
       (zerop (apply #'call-process "ssh" nil nil nil args))))
 
-  (defun my/cluster-running-nodes ()
-    "Nodes of your running Slurm jobs (call only while logged in)."
+  (defun my/cluster-running-nodes (login)
+    "Nodes of your running Slurm jobs on LOGIN's cluster (call only while logged in)."
     (let ((default-directory (expand-file-name "~/")))
       (with-temp-buffer
-        (when (zerop (call-process "ssh" nil t nil "-o" "BatchMode=yes"
-                                   "-o" "ConnectTimeout=10" my/cluster-login-host
+        (when (zerop (call-process "ssh" nil t nil "-T" "-o" "BatchMode=yes"
+                                   "-o" "ConnectTimeout=10" login
                                    "squeue --me -h -t R -o %N"))
           (split-string (buffer-string) "[\n,]" t "[ \t]+")))))
 
@@ -705,24 +714,25 @@ Files that can't be offered now stay listed; run this again later."
     (interactive)
     (let* ((files (my/remote-files-pending))
            (by-host (seq-group-by (lambda (f) (file-remote-p f 'host)) files))
-           (logged-in 'unknown) (nodes 'unknown) (waiting nil) (opened 0))
+           (logged-in nil) (nodes nil) (waiting nil) (opened 0))   ; per login host
       (dolist (group by-host)
         (let* ((host (car group)) (fs (cdr group))
                (node (car (split-string host "\\.")))
                (n (length fs))
                (what (format "%d file%s on %s" n (if (= n 1) "" "s") node))
-               (cluster (string-match-p "\\`cn-[a-z][0-9]+\\'" node))
+               (login (my/cluster-login-host node))
                (open nil) (settled t))
-          (if (not cluster)
+          (if (not login)
               (if (my/ssh-ok "-O" "check" host)
                   (setq open (and (y-or-n-p (format "Also reopen %s? " what)) fs))
                 (setq settled nil) (push what waiting))
-            (when (eq logged-in 'unknown)
-              (setq logged-in (my/ssh-ok "-O" "check" my/cluster-login-host)))
-            (if (not logged-in)
+            (unless (assoc login logged-in)
+              (push (cons login (my/ssh-ok "-O" "check" login)) logged-in))
+            (if (not (cdr (assoc login logged-in)))
                 (progn (setq settled nil) (push what waiting))
-              (when (eq nodes 'unknown) (setq nodes (my/cluster-running-nodes)))
-              (if (member node nodes)
+              (unless (assoc login nodes)
+                (push (cons login (my/cluster-running-nodes login)) nodes))
+              (if (member node (cdr (assoc login nodes)))
                   (setq open (and (y-or-n-p (format "Also reopen %s? " what)) fs))
                 (let ((shared (seq-filter
                                (lambda (f)
@@ -734,7 +744,7 @@ Files that can't be offered now stay listed; run this again later."
                                                node (length shared)
                                                (if (= (length shared) 1) "" "s"))))
                     (setq open (mapcar (lambda (f)
-                                         (concat "/ssh:" my/cluster-login-host ":"
+                                         (concat "/ssh:" login ":"
                                                  (file-remote-p f 'localname)))
                                        shared)))))))
           (when open (setq opened (+ opened (my/open-files-quietly open))))
@@ -1114,14 +1124,16 @@ before packages are loaded."
     (with-eval-after-load 'evil
       (evil-set-initial-state 'slurm-mode 'emacs))
     (defun my/slurm-jobs ()
-      "Open the slurm-mode job list on the cluster login node."
+      "Open the slurm-mode job list on a cluster's login node."
       (interactive)
       (require 'claude-cluster
                (expand-file-name "caleb/claude-cluster" user-emacs-directory))
-      ;; Do the 2FA in a vterm first so TRAMP never prompts for it.
-      (claude-cluster--ensure-login)
-      (let ((default-directory (format "/ssh:%s:~/" claude-cluster-login-host)))
-        (slurm)))
+      (let ((cluster (claude-cluster--read-cluster "Slurm jobs on ")))
+        ;; Do the 2FA in a vterm first so TRAMP never prompts for it.
+        (claude-cluster--ensure-login cluster)
+        (let ((default-directory
+               (format "/ssh:%s:~/" (claude-cluster--login-host cluster))))
+          (slurm))))
     ;; Turn on the #SBATCH helpers in shell scripts that have directives.
     (add-hook 'sh-mode-hook
               (lambda ()

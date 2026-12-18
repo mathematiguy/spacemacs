@@ -3,7 +3,9 @@
 ;;; Commentary:
 ;;
 ;; Run Claude Code on cluster compute nodes, inside tmux, and drive it
-;; from Emacs vterm buffers.
+;; from Emacs vterm buffers.  Several Slurm clusters can be configured in
+;; `claude-cluster-clusters' (Mila and Lynx); commands that need one ask
+;; which, defaulting to the one you're logged in to.
 ;;
 ;; Model:
 ;;   - Each session = a tmux session on a compute node, on a dedicated
@@ -13,7 +15,7 @@
 ;;     Killing the buffer (or losing the network) only DETACHES; Claude
 ;;     keeps running until the Slurm job ends.
 ;;   - Nodes come from your running Slurm jobs, or a new "holder" CPU job
-;;     (`sleep infinity') submitted with `claude-cluster-sbatch-args'.
+;;     (`sleep infinity') submitted with the cluster's :sbatch-args.
 ;;   - Conversations live in ~/.claude on the shared home filesystem, so
 ;;     after a job ends you start a new session in the same directory and
 ;;     answer "continue" to pick the conversation back up.
@@ -39,13 +41,53 @@
   "Claude Code sessions on a Slurm cluster."
   :group 'tools)
 
-(defcustom claude-cluster-login-host "mila"
-  "SSH host alias for the cluster login node (from ~/.ssh/config)."
-  :type 'string)
-
-(defcustom claude-cluster-node-domain ".server.mila.quebec"
-  "Suffix appended to a node name to get its ssh host."
-  :type 'string)
+(defcustom claude-cluster-clusters
+  '(("mila"
+     :label "Mila"
+     :login "mila"
+     :node-regexp "\\`cn-[a-z][0-9]+\\'"
+     :node-domain ".server.mila.quebec"
+     ;; Session tag from when Mila was the only cluster: keeping it lets
+     ;; sessions saved back then still resume.
+     :where "cluster"
+     :sbatch-args ("--partition=long-cpu" "--cpus-per-task=4" "--mem=16G" "--time=12:00:00")
+     :presets
+     (("CPU   4 cores, 16G, 12h"
+       "--partition=long-cpu" "--cpus-per-task=4" "--mem=16G" "--time=12:00:00")
+      ("GPU   1 GPU, 4 cores, 32G, 12h"
+       "--partition=long" "--gres=gpu:1" "--cpus-per-task=4" "--mem=32G" "--time=12:00:00")
+      ("GPU   1 GPU, 4 cores, 32G, 2h (unkillable)"
+       "--partition=unkillable" "--gres=gpu:1" "--cpus-per-task=4" "--mem=32G" "--time=2:00:00")))
+    ("lynx"
+     :label "Lynx"
+     :login "lynx"
+     ;; lca#### (CPU), lg##### (B200) and lgd#### (RTX), as in ~/.ssh/config
+     :node-regexp "\\`\\(lca[a-z0-9]\\{4\\}\\|lg[a-z0-9]\\{5\\}\\)\\'"
+     :node-domain ".lynx.stacc.site"
+     ;; No default partition here: every job must name one.  The bynode
+     ;; partitions only give whole nodes, so 1-GPU B200 jobs go to interac.
+     :sbatch-args ("--partition=cpubase_bycore_b2" "--cpus-per-task=4" "--mem=16G"
+                   "--time=12:00:00")
+     :presets
+     (("CPU   4 cores, 16G, 12h"
+       "--partition=cpubase_bycore_b2" "--cpus-per-task=4" "--mem=16G" "--time=12:00:00")
+      ("GPU   1 B200, 4 cores, 32G, 6h (interactive)"
+       "--partition=gpubase_interac" "--gpus=b200:1" "--cpus-per-task=4" "--mem=32G"
+       "--time=6:00:00")
+      ("GPU   1 RTX, 4 cores, 32G, 12h"
+       "--partition=gpubase_main_rtx" "--gpus=rtx:1" "--cpus-per-task=4" "--mem=32G"
+       "--time=12:00:00"))))
+  "Slurm clusters: (NAME . PLIST).
+PLIST keys:
+  :label        name shown in prompts
+  :login        ssh alias of the login node (needs ControlMaster)
+  :node-regexp  matches its compute node names (as squeue prints them)
+  :node-domain  appended to a node name to get its ssh host
+  :where        optional session tag prefix (default \"cluster:NAME\")
+  :sbatch-args  sbatch args for holder jobs from `claude-cluster-new'
+  :presets      ((LABEL . SBATCH-ARGS) ...) offered when allocating a node;
+                a \"Custom…\" choice is always added"
+  :type '(alist :key-type string :value-type plist))
 
 (defcustom claude-cluster-claude-command "claude"
   "Command typed into the tmux session to start Claude Code."
@@ -58,22 +100,6 @@
 (defcustom claude-cluster-job-name "claude-holder"
   "Slurm job name for holder jobs submitted by `claude-cluster-new'."
   :type 'string)
-
-(defcustom claude-cluster-sbatch-args
-  '("--partition=long-cpu" "--cpus-per-task=4" "--mem=16G" "--time=12:00:00")
-  "Extra sbatch arguments for new holder jobs."
-  :type '(repeat string))
-
-(defcustom claude-cluster-node-presets
-  '(("CPU   4 cores, 16G, 12h"
-     "--partition=long-cpu" "--cpus-per-task=4" "--mem=16G" "--time=12:00:00")
-    ("GPU   1 GPU, 4 cores, 32G, 12h"
-     "--partition=long" "--gres=gpu:1" "--cpus-per-task=4" "--mem=32G" "--time=12:00:00")
-    ("GPU   1 GPU, 4 cores, 32G, 2h (unkillable)"
-     "--partition=unkillable" "--gres=gpu:1" "--cpus-per-task=4" "--mem=32G" "--time=2:00:00"))
-  "Resource presets offered when allocating a node: (LABEL . SBATCH-ARGS).
-A \"Custom…\" choice that asks for the sbatch arguments is always added."
-  :type '(alist :key-type string :value-type (repeat string)))
 
 (defcustom claude-cluster-node-on-start 'shell
   "What `claude-cluster-start-node' does once the node is up.
@@ -106,31 +132,94 @@ set -g status-right \"#H\"
 (defvar claude-cluster-last-target nil "Last choice of where to run Claude.")
 (defvar claude-cluster-last-preset nil "Last node preset chosen.")
 (defvar claude-cluster-custom-sbatch-args nil "Last custom sbatch arguments.")
+(defvar claude-cluster-last-cluster nil "Last cluster picked in a prompt.")
 (defvar tramp-use-ssh-controlmaster-options)
 
 (defvar-local claude-cluster--node nil)
 (defvar-local claude-cluster--session nil)
 (defvar-local claude-cluster--dir nil)
+(defvar-local claude-cluster--shell-node nil
+  "Node (or ssh host) the vterm in this buffer is logged in to.")
+(defvar-local claude-cluster--squeue-cluster nil
+  "Cluster shown in this *squeue* buffer.")
 
 (with-eval-after-load 'savehist
   (dolist (v '(claude-cluster-dir-history claude-cluster-host-dirs
                claude-cluster-last-target claude-cluster-last-preset
-               claude-cluster-custom-sbatch-args))
+               claude-cluster-custom-sbatch-args claude-cluster-last-cluster))
     (add-to-list 'savehist-additional-variables v)))
+
+;;;; Clusters
+
+(defun claude-cluster--get (cluster prop)
+  "PROP of CLUSTER (a name from `claude-cluster-clusters')."
+  (plist-get (cdr (assoc cluster claude-cluster-clusters)) prop))
+
+(defun claude-cluster--names ()
+  (mapcar #'car claude-cluster-clusters))
+
+(defun claude-cluster--label (cluster)
+  (or (claude-cluster--get cluster :label) cluster))
+
+(defun claude-cluster--login-host (cluster)
+  (claude-cluster--get cluster :login))
+
+(defun claude-cluster--login-cluster (host)
+  "The cluster whose login node is ssh alias HOST, or nil."
+  (car (cl-find host claude-cluster-clusters
+                :key (lambda (c) (plist-get (cdr c) :login)) :test #'equal)))
+
+(defun claude-cluster--node-cluster (name)
+  "The cluster compute node NAME belongs to, or nil."
+  (car (cl-find-if (lambda (c) (string-match-p (plist-get (cdr c) :node-regexp) name))
+                   claude-cluster-clusters)))
+
+(defun claude-cluster--buffer-cluster ()
+  "The cluster of the node this buffer is attached to, if any."
+  (let ((node (or claude-cluster--node claude-cluster--shell-node)))
+    (or claude-cluster--squeue-cluster
+        (and node (claude-cluster--node-cluster node)))))
+
+(defun claude-cluster--read-cluster (&optional prompt)
+  "Pick a cluster; with only one configured, return it without asking.
+The default is this buffer's cluster, else the only one logged in, else
+the last one picked."
+  (let ((names (claude-cluster--names)))
+    (if (null (cdr names))
+        (car names)
+      (let* ((logged (claude-cluster--logged-in-clusters))
+             (default (or (claude-cluster--buffer-cluster)
+                          (and logged (null (cdr logged)) (car logged))
+                          (car (member claude-cluster-last-cluster names))
+                          (car names)))
+             (cands (mapcar (lambda (c)
+                              (cons (format "%-8s %s%s" c (claude-cluster--label c)
+                                            (if (member c logged) "  (logged in)" ""))
+                                    c))
+                            names))
+             (choice (completing-read (format "%s(%s): " (or prompt "Cluster ") default)
+                                      cands nil t nil nil
+                                      (car (rassoc default cands)))))
+        (setq claude-cluster-last-cluster (cdr (assoc choice cands)))))))
 
 ;;;; ssh helpers
 
 (defun claude-cluster--node-p (name)
-  "Non-nil if NAME is a cluster compute node like cn-h002."
-  (string-match-p "\\`cn-[a-z][0-9]+\\'" name))
+  "Non-nil if NAME is a compute node of one of `claude-cluster-clusters'."
+  (and (claude-cluster--node-cluster name) t))
 
 (defun claude-cluster--host (node)
-  "ssh host for NODE: cluster nodes get the domain, others are ssh aliases."
-  (if (claude-cluster--node-p node) (concat node claude-cluster-node-domain) node))
+  "ssh host for NODE: cluster nodes get their domain, others are ssh aliases."
+  (let ((c (claude-cluster--node-cluster node)))
+    (if c (concat node (claude-cluster--get c :node-domain)) node)))
 
-(defun claude-cluster--logged-in-p ()
+(defun claude-cluster--logged-in-p (cluster)
   (let ((default-directory (expand-file-name "~/")))
-    (zerop (call-process "ssh" nil nil nil "-O" "check" claude-cluster-login-host))))
+    (zerop (call-process "ssh" nil nil nil "-O" "check"
+                         (claude-cluster--login-host cluster)))))
+
+(defun claude-cluster--logged-in-clusters ()
+  (cl-remove-if-not #'claude-cluster--logged-in-p (claude-cluster--names)))
 
 (defun claude-cluster--ssh-hosts ()
   "Concrete Host aliases from ~/.ssh/config, minus cluster ones."
@@ -140,9 +229,11 @@ set -g status-right \"#H\"
         (insert-file-contents f)
         (goto-char (point-min))
         (while (re-search-forward "^[ \t]*Host[ \t]+\\(.*\\)$" nil t)
-          (dolist (h (split-string (match-string 1)))
+          ;; drop a trailing "# comment" on the Host line
+          (dolist (h (split-string (replace-regexp-in-string "#.*" "" (match-string 1))))
             (unless (or (string-match-p "[*?!]" h)
-                        (string-prefix-p claude-cluster-login-host h)
+                        (cl-some (lambda (c) (string-prefix-p (claude-cluster--login-host c) h))
+                                 (claude-cluster--names))
                         (claude-cluster--node-p h))
               (push h hosts))))))
     (nreverse hosts)))
@@ -163,18 +254,19 @@ INPUT, if non-nil, is sent on stdin."
                 (apply #'call-process "ssh" nil t nil args))
               (string-trim (buffer-string)))))))
 
-(defun claude-cluster--login (cmd &optional input)
-  (claude-cluster--ssh claude-cluster-login-host cmd input))
+(defun claude-cluster--login (cluster cmd &optional input)
+  (claude-cluster--ssh (claude-cluster--login-host cluster) cmd input))
 
-(defun claude-cluster--ensure-login ()
-  "Make sure an authenticated ssh master to the login node exists.
+(defun claude-cluster--ensure-login (cluster)
+  "Make sure an authenticated ssh master to CLUSTER's login node exists.
 If not, open a vterm where you can do the 2FA, and abort."
-  (unless (claude-cluster--logged-in-p)
-    (let ((default-directory (expand-file-name "~/"))
-          (vterm-shell (format "ssh -fN %s" claude-cluster-login-host)))
-      (vterm "*cluster login*"))
-    (user-error "Log in to %s in the *cluster login* buffer, then run this again"
-                claude-cluster-login-host)))
+  (unless (claude-cluster--logged-in-p cluster)
+    (let* ((host (claude-cluster--login-host cluster))
+           (bufname (format "*%s login*" cluster))
+           (default-directory (expand-file-name "~/"))
+           (vterm-shell (format "ssh -fN %s" host)))
+      (vterm bufname)
+      (user-error "Log in to %s in the %s buffer, then run this again" host bufname))))
 
 (defun claude-cluster--rquote (path)
   "Double-quote PATH for a remote shell, expanding a leading ~ to $HOME."
@@ -192,61 +284,73 @@ If not, open a vterm where you can do the 2FA, and abort."
 
 ;;;; Slurm
 
-(defun claude-cluster--running-jobs ()
-  "Return running jobs as a list of plists (:node :id :name :left)."
+(defun claude-cluster--running-jobs (cluster)
+  "Return CLUSTER's running jobs as plists (:cluster :node :id :name :left)."
   (pcase-let ((`(,code . ,out)
-               (claude-cluster--login "squeue --me -h -t R -o '%N|%i|%j|%L'")))
-    (unless (zerop code) (user-error "squeue failed: %s" out))
+               (claude-cluster--login cluster "squeue --me -h -t R -o '%N|%i|%j|%L'")))
+    (unless (zerop code) (user-error "squeue on %s failed: %s" cluster out))
     (cl-loop for line in (split-string out "\n" t)
              for (node id name left) = (split-string line "|")
              ;; skip stray non-squeue lines (ssh warnings, banners) and
              ;; multi-node allocations like cn-a[001-002]
              unless (or (null left) (string-match-p "[][,]" node))
-             collect (list :node node :id id :name name :left left))))
+             collect (list :cluster cluster :node node :id id :name name :left left))))
 
-(defun claude-cluster--submit-job (&optional args)
-  "Submit a holder job with sbatch ARGS; return its job id.
-ARGS defaults to `claude-cluster-sbatch-args'."
+(defun claude-cluster--job-label (j)
+  "One line describing running job J for a completion list."
+  (format "%-8s %-10s %-8s %-30s %s left"
+          (plist-get j :cluster) (plist-get j :node) (plist-get j :id)
+          (truncate-string-to-width (plist-get j :name) 30)
+          (plist-get j :left)))
+
+(defun claude-cluster--submit-job (cluster &optional args)
+  "Submit a holder job on CLUSTER with sbatch ARGS; return its job id.
+ARGS defaults to the cluster's :sbatch-args."
   (pcase-let ((`(,code . ,out)
                (claude-cluster--login
+                cluster
                 (format "sbatch --parsable --job-name=%s %s --wrap 'sleep infinity'"
                         claude-cluster-job-name
                         (mapconcat #'shell-quote-argument
-                                   (or args claude-cluster-sbatch-args) " ")))))
-    (unless (zerop code) (user-error "sbatch failed: %s" out))
+                                   (or args (claude-cluster--get cluster :sbatch-args))
+                                   " ")))))
+    (unless (zerop code) (user-error "sbatch on %s failed: %s" cluster out))
     (car (split-string out ";"))))
 
-(defun claude-cluster--read-sbatch-args ()
-  "Pick a preset from `claude-cluster-node-presets' and return its sbatch args."
+(defun claude-cluster--read-sbatch-args (cluster)
+  "Pick one of CLUSTER's :presets and return its sbatch args."
   (let* ((custom "Custom…")
-         (cands (append (mapcar #'car claude-cluster-node-presets) (list custom)))
+         (presets (claude-cluster--get cluster :presets))
+         (cands (append (mapcar #'car presets) (list custom)))
          (default (if (member claude-cluster-last-preset cands)
                       claude-cluster-last-preset (car cands)))
-         (choice (completing-read (format "Resources (%s): " default)
+         (choice (completing-read (format "Resources on %s (%s): " cluster default)
                                   cands nil t nil nil default)))
     (setq claude-cluster-last-preset choice)
     (if (equal choice custom)
         (let ((str (read-string "sbatch args: "
                                 (or claude-cluster-custom-sbatch-args
-                                    (string-join claude-cluster-sbatch-args " ")))))
+                                    (string-join (claude-cluster--get cluster :sbatch-args)
+                                                 " ")))))
           (setq claude-cluster-custom-sbatch-args str)
           (split-string-and-unquote str))
-      (cdr (assoc choice claude-cluster-node-presets)))))
+      (cdr (assoc choice presets)))))
 
 (defcustom claude-cluster-wait-interval 30
   "Seconds between checks while a new holder job waits for a node."
   :type 'integer)
 
-(defun claude-cluster--wait-for-job (jobid callback &optional start)
-  "Poll JOBID in the background until it runs, then call CALLBACK with its node.
-Each check is an asynchronous ssh to the login node, so Emacs never blocks."
+(defun claude-cluster--wait-for-job (cluster jobid callback &optional start)
+  "Poll JOBID on CLUSTER in the background until it runs, then call CALLBACK
+with its node.  Each check is an asynchronous ssh to the login node, so
+Emacs never blocks."
   (let ((start (or start (float-time)))
         (default-directory (expand-file-name "~/")))
     (make-process
      :name (format "squeue-wait-%s" jobid)
      :buffer (generate-new-buffer " *claude-cluster-wait*")
      :command (list "ssh" "-q" "-o" "BatchMode=yes" "-o" "ConnectTimeout=15"
-                    claude-cluster-login-host
+                    (claude-cluster--login-host cluster)
                     (format "squeue -h -j %s -o '%%T|%%N|%%r|%%S'" jobid))
      :connection-type 'pipe
      :noquery t
@@ -273,8 +377,8 @@ Each check is an asynchronous ssh to the login node, so Emacs never blocks."
                            "")
                          claude-cluster-wait-interval))
               (run-at-time claude-cluster-wait-interval nil
-                           #'claude-cluster--wait-for-job jobid callback start))
-             (_ (message "Job %s did not start (state: %s)" jobid
+                           #'claude-cluster--wait-for-job cluster jobid callback start))
+             (_ (message "Job %s on %s did not start (state: %s)" jobid cluster
                          (if (string-empty-p out) "gone" out)))))))))
   nil)
 
@@ -387,10 +491,11 @@ Creates the tmux config if missing; without tmux, just runs CMD."
                collect (list :node node :session name :dir dir
                              :attached (not (equal attached "0")))))))
 
-(defun claude-cluster--all-sessions ()
-  "Sessions on holder-job nodes and nodes we've used."
-  (let* ((jobs (claude-cluster--running-jobs))
+(defun claude-cluster--all-sessions (cluster)
+  "Sessions on CLUSTER's holder-job nodes and nodes we've used there."
+  (let* ((jobs (claude-cluster--running-jobs cluster))
          (running (mapcar (lambda (j) (plist-get j :node)) jobs))
+         (mine (lambda (n) (equal (claude-cluster--node-cluster n) cluster)))
          (nodes (cl-remove-duplicates
                  (append
                   (cl-loop for j in jobs
@@ -399,13 +504,20 @@ Creates the tmux config if missing; without tmux, just runs CMD."
                   (cl-remove-if-not (lambda (n) (member n running))
                                     claude-cluster--known-nodes))
                  :test #'string=)))
+    ;; forget this cluster's nodes whose job has ended
     (setq claude-cluster--known-nodes
-          (cl-remove-if-not (lambda (n) (member n running)) claude-cluster--known-nodes))
+          (cl-remove-if (lambda (n) (and (funcall mine n) (not (member n running))))
+                        claude-cluster--known-nodes))
     (cl-mapcan #'claude-cluster--node-sessions nodes)))
 
+(defun claude-cluster--logged-in-or-login ()
+  "Clusters you're logged in to; if none, start a login and abort."
+  (or (claude-cluster--logged-in-clusters)
+      (claude-cluster--ensure-login (claude-cluster--read-cluster "Log in to "))))
+
 (defun claude-cluster--read-session (prompt)
-  (claude-cluster--ensure-login)
-  (let* ((sessions (claude-cluster--all-sessions))
+  (let* ((sessions (cl-mapcan #'claude-cluster--all-sessions
+                              (claude-cluster--logged-in-or-login)))
          (cands (mapcar (lambda (s)
                           (cons (format "%-10s %-24s %s"
                                         (plist-get s :node)
@@ -416,22 +528,18 @@ Creates the tmux config if missing; without tmux, just runs CMD."
     (unless cands (user-error "No cluster Claude sessions running"))
     (cdr (assoc (completing-read prompt cands nil t) cands))))
 
-(defun claude-cluster--read-dir (&optional host)
+(defun claude-cluster--read-dir (host)
   "Pick a directory on HOST with the (Helm) file browser over TRAMP.
-HOST defaults to the cluster login node (home is shared, so the path is
+For a cluster, HOST is its login node (home is shared, so the path is
 valid on every compute node).  Returns the path without the TRAMP prefix."
-  (let* ((host (or host claude-cluster-login-host))
-         (cluster (equal host claude-cluster-login-host)))
+  (let ((cluster (claude-cluster--login-cluster host)))
     (when cluster
-      (claude-cluster--ensure-login))   ; never let TRAMP prompt for 2FA itself
+      (claude-cluster--ensure-login cluster)) ; never let TRAMP prompt for 2FA itself
     (let ((dir (claude-cluster--read-dir-1
-                host (if cluster
-                         (car claude-cluster-dir-history)
-                       (alist-get host claude-cluster-host-dirs nil nil #'equal)))))
-      (if cluster
-          (setq claude-cluster-dir-history
-                (cons dir (delete dir claude-cluster-dir-history)))
-        (setf (alist-get host claude-cluster-host-dirs nil nil #'equal) dir))
+                host (or (alist-get host claude-cluster-host-dirs nil nil #'equal)
+                         ;; Mila's history from before there were several clusters
+                         (and (equal cluster "mila") (car claude-cluster-dir-history))))))
+      (setf (alist-get host claude-cluster-host-dirs nil nil #'equal) dir)
       dir)))
 
 (defun claude-cluster--read-dir-1 (host last)
@@ -456,16 +564,21 @@ valid on every compute node).  Returns the path without the TRAMP prefix."
   "Start a Claude Code session: on this PC, an ssh host, or the cluster.
 With a prefix argument, a local session asks for Claude CLI options."
   (interactive)
-  (let* ((cluster "Mila cluster (compute node)")
+  (let* ((clusters (mapcar (lambda (c)
+                             (cons (format "%s cluster (compute node)"
+                                           (claude-cluster--label c))
+                                   c))
+                           (claude-cluster--names)))
          (pc "This PC")
-         (cands (append (list pc) (claude-cluster--ssh-hosts) (list cluster)))
+         (cands (append (list pc) (claude-cluster--ssh-hosts) (mapcar #'car clusters)))
          (default (if (member claude-cluster-last-target cands)
                       claude-cluster-last-target pc))
          (target (completing-read (format "Run Claude on (%s): " default)
-                                  cands nil t nil nil default)))
+                                  cands nil t nil nil default))
+         (cluster (cdr (assoc target clusters))))
     (setq claude-cluster-last-target target)
     (cond ((equal target pc) (claude-cluster--new-local))
-          ((equal target cluster) (claude-cluster--new-cluster))
+          (cluster (claude-cluster--new-cluster cluster))
           (t (claude-cluster--new-on-host target)))))
 
 (defvar claude-cluster-local-dir nil "Last local directory used.")
@@ -499,47 +612,45 @@ With a prefix argument, a local session asks for Claude CLI options."
          (continue (y-or-n-p "Continue the last conversation in this directory? ")))
     (claude-cluster--open host session dir continue)))
 
-(defun claude-cluster--new-cluster ()
-  "Start a Claude Code session on a cluster node (or reattach to one)."
-  (claude-cluster--ensure-login)
-  (let* ((jobs (claude-cluster--running-jobs))
+(defun claude-cluster--new-cluster (cluster)
+  "Start a Claude Code session on a CLUSTER node (or reattach to one)."
+  (claude-cluster--ensure-login cluster)
+  (let* ((jobs (claude-cluster--running-jobs cluster))
          (new-label "+ New job…")
          (cands (cons (cons new-label nil)
                       (mapcar (lambda (j)
-                                (cons (format "%-10s %-8s %-30s %s left"
-                                              (plist-get j :node) (plist-get j :id)
-                                              (truncate-string-to-width (plist-get j :name) 30)
-                                              (plist-get j :left))
-                                      (plist-get j :node)))
+                                (cons (claude-cluster--job-label j) (plist-get j :node)))
                               jobs)))
-         (node (cdr (assoc (completing-read "Node: " cands nil t) cands)))
-         (sbatch-args (unless node (claude-cluster--read-sbatch-args)))
-         (dir (claude-cluster--read-dir))
+         (node (cdr (assoc (completing-read (format "Node on %s: " cluster) cands nil t)
+                           cands)))
+         (sbatch-args (unless node (claude-cluster--read-sbatch-args cluster)))
+         (dir (claude-cluster--read-dir (claude-cluster--login-host cluster)))
          (session (claude-cluster--read-session-name dir))
          (continue (y-or-n-p "Continue the last conversation in this directory? ")))
     (if node
         (claude-cluster--open node session dir continue)
-      (let ((jobid (claude-cluster--submit-job sbatch-args)))
-        (message "Submitted job %s; waiting for a node…" jobid)
+      (let ((jobid (claude-cluster--submit-job cluster sbatch-args)))
+        (message "Submitted job %s on %s; waiting for a node…" jobid cluster)
         (claude-cluster--wait-for-job
-         jobid (lambda (n) (claude-cluster--open n session dir continue)))))))
+         cluster jobid (lambda (n) (claude-cluster--open n session dir continue)))))))
 
 ;;;###autoload
 (defun claude-cluster-sessions ()
   "Pick any Claude session (cluster, ssh host or local) and switch to it.
-Cluster sessions are only listed while you're logged in to the cluster."
+A cluster's sessions are only listed while you're logged in to it."
   (interactive)
-  (let* ((cluster (when (claude-cluster--logged-in-p)
-                    (mapcar (lambda (s)
-                            (cons (format "cluster  %-10s %-24s %s%s"
-                                          (plist-get s :node) (plist-get s :session)
-                                          (plist-get s :dir)
-                                          (if (get-buffer (claude-cluster--buffer-name
-                                                           (plist-get s :node)
-                                                           (plist-get s :session)))
-                                              "  [open]" ""))
-                                  s))
-                          (claude-cluster--all-sessions))))
+  (let* ((cluster (cl-loop
+                   for c in (claude-cluster--logged-in-clusters)
+                   nconc (mapcar (lambda (s)
+                                   (cons (format "%-8s %-10s %-24s %s%s"
+                                                 c (plist-get s :node) (plist-get s :session)
+                                                 (plist-get s :dir)
+                                                 (if (get-buffer (claude-cluster--buffer-name
+                                                                  (plist-get s :node)
+                                                                  (plist-get s :session)))
+                                                     "  [open]" ""))
+                                         s))
+                                 (claude-cluster--all-sessions c))))
          (hosts (cl-loop for b in (buffer-list)
                          for n = (buffer-name b)
                          for node = (buffer-local-value 'claude-cluster--node b)
@@ -576,12 +687,13 @@ Cluster sessions are only listed while you're logged in to the cluster."
 (defun claude-cluster-end-job ()
   "Cancel a holder job (all sessions on that node end)."
   (interactive)
-  (claude-cluster--ensure-login)
   (let* ((jobs (cl-remove-if-not
                 (lambda (j) (equal (plist-get j :name) claude-cluster-job-name))
-                (claude-cluster--running-jobs)))
+                (cl-mapcan #'claude-cluster--running-jobs
+                           (claude-cluster--logged-in-or-login))))
          (cands (mapcar (lambda (j)
-                          (cons (format "%-8s %-10s %s left" (plist-get j :id)
+                          (cons (format "%-8s %-8s %-10s %s left"
+                                        (plist-get j :cluster) (plist-get j :id)
                                         (plist-get j :node) (plist-get j :left))
                                 j))
                         jobs)))
@@ -589,7 +701,8 @@ Cluster sessions are only listed while you're logged in to the cluster."
     (let ((j (cdr (assoc (completing-read "End job: " cands nil t) cands))))
       (when (yes-or-no-p (format "scancel %s on %s (ends its Claude sessions)? "
                                  (plist-get j :id) (plist-get j :node)))
-        (claude-cluster--login (format "scancel %s" (plist-get j :id)))
+        (claude-cluster--login (plist-get j :cluster)
+                               (format "scancel %s" (plist-get j :id)))
         (dolist (b (buffer-list))
           (when (string-prefix-p (format "*claude@%s:" (plist-get j :node)) (buffer-name b))
             (let ((kill-buffer-query-functions nil)) (kill-buffer b))))
@@ -597,16 +710,18 @@ Cluster sessions are only listed while you're logged in to the cluster."
 
 ;;;###autoload
 (defun claude-cluster-dired ()
-  "Open the current cluster session's directory via the login node.
+  "Open the current Claude session's directory, cluster ones via the login node.
 Home is shared, so this keeps working after the compute job ends."
   (interactive)
-  (let ((dir (or claude-cluster--dir (claude-cluster--read-dir))))
-    (dired (format "/ssh:%s:%s" claude-cluster-login-host dir))))
+  (let* ((node claude-cluster--node)
+         (cluster (if node
+                      (claude-cluster--node-cluster node)
+                    (claude-cluster--read-cluster)))
+         (host (if cluster (claude-cluster--login-host cluster) node))
+         (dir (or claude-cluster--dir (claude-cluster--read-dir host))))
+    (dired (format "/ssh:%s:%s" host dir))))
 
 ;;;; Plain nodes (no Claude)
-
-(defvar-local claude-cluster--shell-node nil
-  "Node (or ssh host) the vterm in this buffer is logged in to.")
 
 (defun claude-cluster-shell-cd (dir)
   "Point `default-directory' at DIR on this buffer's node.
@@ -664,17 +779,20 @@ With NEW, always open another terminal (*shell@NODE*<2>, …)."
 
 ;;;###autoload
 (defun claude-cluster-start-node ()
-  "Allocate a cluster node with a holder job and open a shell on it.
+  "Allocate a node on a cluster with a holder job and open a shell on it.
 The job runs `sleep infinity' until its time limit, so the node stays
 yours; end it with `claude-cluster-end-job'.  Claude sessions can also be
 started on it with `claude-cluster-new'."
   (interactive)
-  (claude-cluster--ensure-login)
-  (let* ((args (claude-cluster--read-sbatch-args))
-         (jobid (claude-cluster--submit-job args)))
-    (message "Submitted job %s (%s); waiting for a node…"
-             jobid (string-join args " "))
-    (claude-cluster--wait-for-job jobid #'claude-cluster--node-ready)))
+  (claude-cluster--start-node-on (claude-cluster--read-cluster "Start a node on ")))
+
+(defun claude-cluster--start-node-on (cluster)
+  (claude-cluster--ensure-login cluster)
+  (let* ((args (claude-cluster--read-sbatch-args cluster))
+         (jobid (claude-cluster--submit-job cluster args)))
+    (message "Submitted job %s on %s (%s); waiting for a node…"
+             jobid cluster (string-join args " "))
+    (claude-cluster--wait-for-job cluster jobid #'claude-cluster--node-ready)))
 
 ;;;###autoload
 (defvar claude-cluster-last-shell-target nil "Last choice in `claude-cluster-node-shell'.")
@@ -683,47 +801,47 @@ started on it with `claude-cluster-new'."
 
 (defun claude-cluster-node-shell (&optional new)
   "Open a terminal on this PC, an ssh host (e.g. ngahere) or a cluster node.
-Cluster nodes are listed only while you're logged in to the cluster; when
-you're not, a \"log in\" entry opens the 2FA login instead.  The last
+A cluster's nodes are listed only while you're logged in to it; when
+you're not, a \"log in\" entry opens its 2FA login instead.  The last
 entry allocates a new node, as `claude-cluster-start-node' does.
 With a prefix argument NEW, open another terminal even if one is
 already open there, instead of switching to it."
   (interactive "P")
   (let* ((pc "This PC")
-         (logged-in (claude-cluster--logged-in-p))
-         (jobs (when logged-in
-                 (ignore-errors (claude-cluster--running-jobs))))
+         (clusters (claude-cluster--names))
+         (logged-in (claude-cluster--logged-in-clusters))
+         (jobs (cl-loop for c in logged-in
+                        nconc (ignore-errors (claude-cluster--running-jobs c))))
          (cands (append
                  (list (cons pc 'local))
-                 (unless logged-in
-                   (list (cons (format "cluster  log in to %s to list your nodes"
-                                       claude-cluster-login-host)
-                               'login)))
+                 (cl-loop for c in clusters
+                          unless (member c logged-in)
+                          collect (cons (format "%-8s log in to %s to list your nodes"
+                                                c (claude-cluster--login-host c))
+                                        (cons 'login c)))
                  (mapcar (lambda (h) (cons (format "ssh      %s" h) h))
                          (claude-cluster--ssh-hosts))
-                 (mapcar (lambda (j)
-                           (cons (format "cluster  %-10s %-8s %-30s %s left"
-                                         (plist-get j :node) (plist-get j :id)
-                                         (truncate-string-to-width (plist-get j :name) 30)
-                                         (plist-get j :left))
-                                 (plist-get j :node)))
+                 (mapcar (lambda (j) (cons (claude-cluster--job-label j) (plist-get j :node)))
                          (cl-remove-if-not
                           (lambda (j) (claude-cluster--node-p (plist-get j :node)))
                           jobs))
-                 (list (cons "cluster  start a new node (CPU/GPU)…" 'start))))
+                 (mapcar (lambda (c)
+                           (cons (format "%-8s start a new node (CPU/GPU)…" c)
+                                 (cons 'start c)))
+                         clusters)))
          (default (if (assoc claude-cluster-last-shell-target cands)
                       claude-cluster-last-shell-target pc))
          (choice (completing-read (format "Terminal on (%s): " default)
                                   cands nil t nil nil default))
          (target (cdr (assoc choice cands))))
-    (unless (memq target '(login start))
+    (unless (consp target)
       (setq claude-cluster-last-shell-target choice))
     (pcase target
       ('local (let ((default-directory (expand-file-name "~/")))
                 (vterm (if new (generate-new-buffer-name "*shell@local*")
                          "*shell@local*"))))
-      ('login (claude-cluster--ensure-login))
-      ('start (claude-cluster-start-node))
+      (`(login . ,c) (claude-cluster--ensure-login c))
+      (`(start . ,c) (claude-cluster--start-node-on c))
       (_ (claude-cluster--open-shell target new)))))
 
 ;;;; squeue buffer
@@ -770,7 +888,7 @@ Refreshes only happen while the buffer is visible."
               (make-process
                :name "squeue" :buffer (generate-new-buffer " *squeue-out*")
                :command (list "ssh" "-o" "BatchMode=yes" "-o" "ConnectTimeout=15"
-                              claude-cluster-login-host
+                              (claude-cluster--login-host claude-cluster--squeue-cluster)
                               (format "squeue --me -t RUNNING -o %s; echo @@SPLIT@@; squeue --me -h -t %s -o %s"
                                       fmt claude-cluster--squeue-other-states fmt))
                :noquery t
@@ -794,7 +912,8 @@ Refreshes only happen while the buffer is visible."
          (others (string-trim (or (cadr parts) "") "\n+" "[ \t\n]+")))
     (erase-buffer)
     (insert (propertize (format "squeue on %s  %s%s   [g refresh  d scancel  t shell  q quit]"
-                                claude-cluster-login-host (format-time-string "%T")
+                                (claude-cluster--login-host claude-cluster--squeue-cluster)
+                                (format-time-string "%T")
                                 (if claude-cluster-squeue-interval
                                     (format " (every %ds)" claude-cluster-squeue-interval) ""))
                         'face 'font-lock-comment-face)
@@ -815,7 +934,7 @@ Only while the ssh master to the login node is up: without it every tick
 would be a fresh login attempt (all night, if the buffer is left open)."
   (when (and (buffer-live-p buf) (get-buffer-window buf t))
     (with-current-buffer buf
-      (if (claude-cluster--logged-in-p)
+      (if (claude-cluster--logged-in-p claude-cluster--squeue-cluster)
           (claude-cluster-squeue-refresh t)
         (claude-cluster--squeue-show-logged-out)))))
 
@@ -824,7 +943,7 @@ would be a fresh login attempt (all night, if the buffer is left open)."
   (let ((inhibit-read-only t)
         (note (propertize
                (format "Not logged in to %s: auto-refresh paused (log in, e.g. SPC a C t, then g)"
-                       claude-cluster-login-host)
+                       (claude-cluster--login-host claude-cluster--squeue-cluster))
                'face 'warning)))
     (save-excursion
       (goto-char (point-min))
@@ -856,7 +975,8 @@ would be a fresh login attempt (all night, if the buffer is left open)."
   (let ((job (or (claude-cluster--squeue-job-at-point)
                  (user-error "No job on this line"))))
     (when (yes-or-no-p (format "scancel %s? " (car job)))
-      (claude-cluster--login (format "scancel %s" (shell-quote-argument (car job))))
+      (claude-cluster--login claude-cluster--squeue-cluster
+                             (format "scancel %s" (shell-quote-argument (car job))))
       (claude-cluster-squeue-refresh))))
 
 (defun claude-cluster-squeue-shell (&optional new)
@@ -869,15 +989,17 @@ With a prefix argument NEW, open another one even if a shell there is open."
     (claude-cluster--open-shell (cdr job) new)))
 
 ;;;###autoload
-(defun claude-cluster-squeue ()
-  "Show your Slurm jobs (squeue --me) in a buffer."
-  (interactive)
-  (claude-cluster--ensure-login)
-  (let ((buf (get-buffer-create "*squeue*")))
+(defun claude-cluster-squeue (cluster)
+  "Show your Slurm jobs on CLUSTER (squeue --me) in a buffer."
+  (interactive (list (claude-cluster--read-cluster "squeue on ")))
+  (claude-cluster--ensure-login cluster)
+  (let ((buf (get-buffer-create (format "*squeue %s*" cluster))))
     (with-current-buffer buf
       (unless (derived-mode-p 'claude-cluster-squeue-mode)
         (claude-cluster-squeue-mode)
         (insert "Loading squeue…\n"))
+      ;; after the mode, which resets buffer-local variables
+      (setq claude-cluster--squeue-cluster cluster)
       ;; A new buffer inherits the current buffer's directory; opened from a
       ;; cluster session that is a TRAMP path, and every 2s redisplay (mode
       ;; line, projectile) then went over ssh to the node, pinning the CPU.
@@ -889,8 +1011,9 @@ With a prefix argument NEW, open another one even if a shell there is open."
 ;;;; Bringing sessions back after an Emacs restart
 ;;
 ;; Every Claude started from Emacs gets CLAUDE_EMACS_TAG, a stable name
-;; for "this session": where it runs (an ssh host, or just "cluster", so a
-;; cluster session keeps its tag when it moves to another node), its tmux
+;; for "this session": where it runs (an ssh host, or the cluster's :where,
+;; e.g. "cluster" for Mila or "cluster:lynx", so a cluster session keeps
+;; its tag when it moves to another node), its tmux
 ;; session name and its directory; locally, the project root.  A
 ;; SessionStart hook, loaded with --settings, writes the conversation id to
 ;; ~/.claude/emacs-sessions/TAG on the machine running Claude, and rewrites
@@ -932,8 +1055,17 @@ exit 0
 (defvar claude-cluster--pending 'unread
   "Saved sessions not yet reopened or dismissed.")
 
+(defun claude-cluster--cluster-where (cluster)
+  (or (claude-cluster--get cluster :where) (concat "cluster:" cluster)))
+
 (defun claude-cluster--where (node)
-  (if (claude-cluster--node-p node) "cluster" node))
+  (let ((c (claude-cluster--node-cluster node)))
+    (if c (claude-cluster--cluster-where c) node)))
+
+(defun claude-cluster--where-cluster (where)
+  "The cluster whose sessions are tagged WHERE, or nil for local / ssh hosts."
+  (cl-find where (claude-cluster--names)
+           :key #'claude-cluster--cluster-where :test #'equal))
 
 (defun claude-cluster--tag (where session dir)
   "Stable CLAUDE_EMACS_TAG for SESSION in DIR on WHERE."
@@ -1053,19 +1185,15 @@ RESUME is t for --continue or a session id for --resume."
         (with-current-buffer (get-buffer-create (format "*claude:%s*" dir))
           (claude-code-vterm-mode))))))
 
-(defun claude-cluster--restore-moved (e id jobs)
+(defun claude-cluster--restore-moved (cluster e id jobs)
   "E's node no longer runs a job: ask where to resume it.
 Return non-nil once E is dealt with (resumed or dismissed)."
   (let* ((session (plist-get e :session)) (dir (plist-get e :dir))
          (cands (append
                  (mapcar (lambda (j)
-                           (cons (format "%-10s %-8s %-30s %s left"
-                                         (plist-get j :node) (plist-get j :id)
-                                         (truncate-string-to-width (plist-get j :name) 30)
-                                         (plist-get j :left))
-                                 (plist-get j :node)))
+                           (cons (claude-cluster--job-label j) (plist-get j :node)))
                          jobs)
-                 (list (cons "+ New job…" 'new)
+                 (list (cons (format "+ New job on %s…" cluster) 'new)
                        (cons "Later (ask again next time)" 'later)
                        (cons "Forget it" 'forget))))
          (choice (cdr (assoc (completing-read
@@ -1077,10 +1205,12 @@ Return non-nil once E is dealt with (resumed or dismissed)."
       ('later nil)
       ('forget t)
       ('new
-       (let ((jobid (claude-cluster--submit-job (claude-cluster--read-sbatch-args))))
-         (message "Submitted job %s for %s; it will open when the job starts" jobid session)
+       (let ((jobid (claude-cluster--submit-job
+                     cluster (claude-cluster--read-sbatch-args cluster))))
+         (message "Submitted job %s on %s for %s; it will open when the job starts"
+                  jobid cluster session)
          (claude-cluster--wait-for-job
-          jobid (lambda (n) (claude-cluster--open n session dir (or id t) t)))
+          cluster jobid (lambda (n) (claude-cluster--open n session dir (or id t) t)))
          t))
       (node (claude-cluster--open node session dir (or id t) t) t))))
 
@@ -1102,33 +1232,39 @@ Sessions on hosts that can't be reached yet stay listed for next time."
                              (mapconcat #'claude-cluster--entry-label entries ", "))))
       (setq claude-cluster--pending nil))
      (t
-      (let ((logged-in 'unknown) (jobs 'unknown) waiting (n 0))
+      ;; per-cluster caches: (CLUSTER . LOGGED-IN) and (CLUSTER . JOBS)
+      (let ((logged-in nil) (jobs nil) waiting (n 0))
         (dolist (e entries)
           (let* ((where (plist-get e :where)) (tag (claude-cluster--entry-tag e))
                  (node (plist-get e :node)) (session (plist-get e :session))
                  (dir (plist-get e :dir))
+                 (cluster (claude-cluster--where-cluster where))
                  (settled
                   (condition-case err
                       (cond
                        ((equal where "local")
                         (claude-cluster--restore-local e) t)
-                       ((not (equal where "cluster"))
+                       ((null cluster)
                         (when (zerop (let ((default-directory (expand-file-name "~/")))
                                        (call-process "ssh" nil nil nil "-O" "check" node)))
                           (claude-cluster--open
                            node session dir (or (claude-cluster--remote-id node tag) t) t)
                           t))
                        (t
-                        (when (eq logged-in 'unknown)
-                          (setq logged-in (claude-cluster--logged-in-p)))
-                        (when logged-in
-                          (when (eq jobs 'unknown) (setq jobs (claude-cluster--running-jobs)))
+                        (unless (assoc cluster logged-in)
+                          (push (cons cluster (claude-cluster--logged-in-p cluster))
+                                logged-in))
+                        (when (cdr (assoc cluster logged-in))
+                          (unless (assoc cluster jobs)
+                            (push (cons cluster (claude-cluster--running-jobs cluster)) jobs))
                           ;; home is shared, so the login node has the id file
-                          (let ((id (claude-cluster--remote-id claude-cluster-login-host tag)))
-                            (if (cl-find node jobs :key (lambda (j) (plist-get j :node))
+                          (let ((id (claude-cluster--remote-id
+                                     (claude-cluster--login-host cluster) tag))
+                                (cjobs (cdr (assoc cluster jobs))))
+                            (if (cl-find node cjobs :key (lambda (j) (plist-get j :node))
                                          :test #'equal)
                                 (progn (claude-cluster--open node session dir (or id t) t) t)
-                              (claude-cluster--restore-moved e id jobs))))))
+                              (claude-cluster--restore-moved cluster e id cjobs))))))
                     (error (message "Could not reopen %s: %s"
                                     (claude-cluster--entry-label e)
                                     (error-message-string err))

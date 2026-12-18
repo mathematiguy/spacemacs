@@ -5,7 +5,7 @@ The `mathematiguy` branch of my Spacemacs fork carries my personal config in thi
 | File | What it is |
 |---|---|
 | `init.el` | My dotfile (what normally lives at `~/.spacemacs`). `~/.spacemacs` is a symlink to it. |
-| `claude-cluster.el` | Claude Code / Slurm helpers for the Mila cluster (sessions, nodes, terminals, squeue). |
+| `claude-cluster.el` | Claude Code / Slurm helpers for the Mila and Lynx clusters (sessions, nodes, terminals, squeue). |
 
 ## Setting up a new machine (e.g. ngahere)
 
@@ -26,9 +26,12 @@ Prerequisites on the machine:
 
 - **vterm** needs `cmake`, `libtool` / `libtool-bin` and a C compiler to build its module.
 - **Fonts:** EB Garamond (org headings / variable-pitch text).
-- **Cluster commands** (`SPC a C …`) need a `mila` host in `~/.ssh/config` using
-  ControlMaster (so the 2FA login is reused), and the `cn-*` /
-  `*.server.mila.quebec` entries for compute nodes.
+- **Cluster commands** (`SPC a C …`) need, in `~/.ssh/config`, a login host per
+  cluster using ControlMaster (so the 2FA login is reused) plus entries for its
+  compute nodes: `mila` with `cn-*` / `*.server.mila.quebec`, and `lynx` with
+  `lca????` / `lg?????` / `*.lynx.stacc.site`.  Clusters, their node names
+  and sbatch presets are listed in `claude-cluster-clusters`; commands that
+  need a cluster ask which (defaulting to the one you're logged in to).
 - **pdf-tools:** run `M-x pdf-tools-install` once to build `epdfinfo`.
 
 ## Day to day
@@ -57,8 +60,8 @@ git push
 | `K` / `x` | Kill a cluster Claude session / scancel a holder job |
 | `d` | Dired on the session directory via the login node |
 | `s` | Start a cluster node (CPU/GPU presets) and open a shell on it |
-| `t` | Terminal on this PC, an ssh host (ngahere) or a cluster node |
-| `j` | `*squeue*` buffer: auto-refresh every 2s, running jobs first; `g` `d` `t` `q` |
+| `t` | Terminal on this PC, an ssh host (ngahere) or a node on either cluster |
+| `j` | `*squeue CLUSTER*` buffer: auto-refresh every 2s, running jobs first; `g` `d` `t` `q` |
 
 Other changes in `init.el`:
 
