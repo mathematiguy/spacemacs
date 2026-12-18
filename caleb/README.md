@@ -32,6 +32,32 @@ Prerequisites on the machine:
   `lca????` / `lg?????` / `*.lynx.stacc.site`.  Clusters, their node names
   and sbatch presets are listed in `claude-cluster-clusters`; commands that
   need a cluster ask which (defaulting to the one you're logged in to).
+
+  The Lynx entries (put them above any `Host *` block):
+
+  ```
+  # Lynx
+  Host lynx lynx?                      # Login node aliases
+      Hostname      %h.stacc.site
+  Host lca???? lg?????                 # Compute node aliases
+      Hostname %h.lynx.stacc.site
+  Match host    *.lynx.stacc.site      # Compute node settings
+      ProxyJump   lynx
+  Match host         *.stacc.site      # All-node settings
+      User                     caleb.moses
+      IdentityFile             ~/.ssh/id_ed25519
+      Port                     22
+      PreferredAuthentications publickey,keyboard-interactive
+      ServerAliveInterval      60
+      ServerAliveCountMax      3
+      # Reuse one authenticated connection (Emacs checks it with ssh -O check)
+      ControlMaster            auto
+      ControlPath              ~/.cache/ssh/%r@%h:%p
+      ControlPersist           yes
+  ```
+
+  `~/.cache/ssh` must exist (`mkdir -p ~/.cache/ssh`), and the first
+  `ssh lynx` from a terminal accepts the host key.
 - **pdf-tools:** run `M-x pdf-tools-install` once to build `epdfinfo`.
 
 ## Day to day
