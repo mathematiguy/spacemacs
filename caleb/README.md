@@ -87,7 +87,7 @@ git push
 | `d` | Dired on the session directory via the login node |
 | `s` | Start a cluster node (CPU/GPU presets) and open a shell on it |
 | `t` | Terminal on this PC, an ssh host (ngahere) or a node on either cluster |
-| `j` | `*squeue CLUSTER*` buffer: auto-refresh every 2s, running jobs first; `g` `d` `t` `q` |
+| `j` | `*squeue CLUSTER*` buffer: auto-refresh every 2s, running jobs first. `n`/`p` (`j`/`k`) move between jobs, `RET` job details, `o`/`e` follow the output/error log live, `f` open the log file, `t` shell on the node, `d` scancel, `g`, `q` |
 
 Other changes in `init.el`:
 

@@ -856,11 +856,28 @@ already open there, instead of switching to it."
     (define-key map (kbd "g") #'claude-cluster-squeue-refresh)
     (define-key map (kbd "d") #'claude-cluster-squeue-cancel)
     (define-key map (kbd "t") #'claude-cluster-squeue-shell)
+    (define-key map (kbd "n") #'claude-cluster-squeue-next)
+    (define-key map (kbd "p") #'claude-cluster-squeue-prev)
+    (define-key map (kbd "j") #'claude-cluster-squeue-next)
+    (define-key map (kbd "k") #'claude-cluster-squeue-prev)
+    (define-key map (kbd "<down>") #'claude-cluster-squeue-next)
+    (define-key map (kbd "<up>") #'claude-cluster-squeue-prev)
+    (define-key map (kbd "RET") #'claude-cluster-squeue-details)
+    (define-key map (kbd "o") #'claude-cluster-squeue-log)
+    (define-key map (kbd "e") #'claude-cluster-squeue-log-err)
+    (define-key map (kbd "f") #'claude-cluster-squeue-find-log)
     map))
 
 (define-derived-mode claude-cluster-squeue-mode special-mode "squeue"
-  "Your Slurm jobs.  g refresh, d scancel, t shell on node, q quit."
-  (setq truncate-lines t))
+  "Your Slurm jobs.
+\\<claude-cluster-squeue-mode-map>
+n / p (or j / k)  next / previous job
+RET  job details (scontrol show job)
+o    follow the job's output log      e  its error log
+f    open the output log as a file    t  shell on the job's node
+d    scancel                          g  refresh      q  quit"
+  (setq truncate-lines t)
+  (hl-line-mode 1))
 
 (with-eval-after-load 'evil
   (evil-set-initial-state 'claude-cluster-squeue-mode 'emacs))
@@ -909,9 +926,11 @@ Refreshes only happen while the buffer is visible."
          (parts (split-string out "^@@SPLIT@@\n?"))
          (running (split-string (or (car parts) "") "\n" t))
          (header (car running))
-         (others (string-trim (or (cadr parts) "") "\n+" "[ \t\n]+")))
+         (others (string-trim (or (cadr parts) "") "\n+" "[ \t\n]+"))
+         (job (car (claude-cluster--squeue-job-at-point)))
+         (wins (get-buffer-window-list (current-buffer) nil t)))
     (erase-buffer)
-    (insert (propertize (format "squeue on %s  %s%s   [g refresh  d scancel  t shell  q quit]"
+    (insert (propertize (format "squeue on %s  %s%s   [n/p move  RET details  o/e log  t shell  d scancel  g  q]"
                                 (claude-cluster--login-host claude-cluster--squeue-cluster)
                                 (format-time-string "%T")
                                 (if claude-cluster-squeue-interval
@@ -922,11 +941,33 @@ Refreshes only happen while the buffer is visible."
         (insert out "\n")             ; ssh/squeue error: show it as is
       (insert (propertize header 'face 'bold) "\n"
               (propertize "Running" 'face 'font-lock-keyword-face) "\n")
-      (insert (if (cdr running) (string-join (cdr running) "\n") "  (none)") "\n\n"
+      (insert (if (cdr running)
+                  (mapconcat #'claude-cluster--squeue-job-line (cdr running) "\n")
+                "  (none)")
+              "\n\n"
               (propertize "Pending / other" 'face 'font-lock-keyword-face) "\n"
-              (if (string-empty-p others) "  (none)" others) "\n"))
+              (if (string-empty-p others)
+                  "  (none)"
+                (mapconcat #'claude-cluster--squeue-job-line
+                           (split-string others "\n" t) "\n"))
+              "\n"))
+    ;; Stay on the same job as the list reorders; else on the same line.
     (goto-char (point-min))
-    (forward-line (max 0 (1- line)))))
+    (let ((m (and job (text-property-search-forward 'claude-cluster-job job #'equal))))
+      (if m
+          (goto-char (prop-match-beginning m))
+        (goto-char (point-min))
+        (forward-line (max 0 (1- line)))))
+    ;; erase-buffer sent other windows' points to the top
+    (dolist (w wins) (set-window-point w (point)))))
+
+(defun claude-cluster--squeue-job-line (line)
+  "LINE of squeue output, tagged with its job id and node (the last field)."
+  (let ((fields (split-string line)))
+    (if (and fields (string-match-p "\\`[0-9]" (car fields)))
+        (propertize line 'claude-cluster-job (car fields)
+                    'claude-cluster-node (car (last fields)))
+      line)))
 
 (defun claude-cluster--squeue-tick (buf)
   "Timer callback: refresh BUF if it's visible, stop if it's gone.
@@ -964,16 +1005,244 @@ would be a fresh login attempt (all night, if the buffer is left open)."
 
 (defun claude-cluster--squeue-job-at-point ()
   "Return (JOBID . NODE) for the job on this line, or nil."
-  (let ((fields (split-string (buffer-substring (line-beginning-position)
-                                                (line-end-position)))))
-    (when (and fields (string-match-p "\\`[0-9_]+" (car fields)))
-      (cons (car fields) (car (last fields))))))
+  (let ((id (get-text-property (line-beginning-position) 'claude-cluster-job)))
+    (when id
+      (cons id (get-text-property (line-beginning-position) 'claude-cluster-node)))))
+
+(defun claude-cluster--squeue-job-or-error ()
+  (or (claude-cluster--squeue-job-at-point) (user-error "No job on this line")))
+
+(defun claude-cluster-squeue-next (&optional n)
+  "Move to the next job line (N times; backwards if N is negative)."
+  (interactive "p")
+  (let ((n (or n 1)) (start (point)))
+    (dotimes (_ (abs n))
+      (let ((pos (save-excursion
+                   (catch 'found
+                     (while (zerop (forward-line (if (> n 0) 1 -1)))
+                       (when (claude-cluster--squeue-job-at-point)
+                         (throw 'found (point))))
+                     nil))))
+        (if pos (goto-char pos)
+          (goto-char start)
+          (user-error (if (> n 0) "No more jobs" "No earlier jobs")))))))
+
+(defun claude-cluster-squeue-prev (&optional n)
+  "Move to the previous job line."
+  (interactive "p")
+  (claude-cluster-squeue-next (- (or n 1))))
+
+;;;;; Job details and logs
+
+(defun claude-cluster--job-info (cluster jobid)
+  "scontrol's fields for JOBID on CLUSTER, as an alist of (KEY . VALUE)."
+  (pcase-let ((`(,code . ,out)
+               (claude-cluster--login
+                cluster (format "scontrol show job -o %s"
+                                (shell-quote-argument jobid)))))
+    (unless (zerop code)
+      (user-error "scontrol on %s: %s (finished jobs drop out of Slurm after a few minutes)"
+                  cluster out))
+    ;; one job per line; for an array, the first task's line
+    (cl-loop for f in (split-string (car (split-string out "\n" t)) " " t)
+             when (string-match "\\`\\([^=]+\\)=\\(.*\\)\\'" f)
+             collect (cons (match-string 1 f) (match-string 2 f)))))
+
+(defun claude-cluster--job-log-path (cluster jobid &optional err)
+  "The output log of JOBID (its error log with ERR) on CLUSTER."
+  (let* ((info (claude-cluster--job-info cluster jobid))
+         (out (cdr (assoc "StdOut" info)))
+         (errf (cdr (assoc "StdErr" info)))
+         ;; empty StdErr: stderr goes to the output log
+         (path (if (and err errf (not (string-empty-p errf))) errf out)))
+    (when (or (null path) (string-empty-p path))
+      (user-error "Slurm has no log path for job %s" jobid))
+    (when (and err (equal path out))
+      (message "Job %s writes stderr to its output log" jobid))
+    path))
+
+(defvar-local claude-cluster--log-cluster nil)
+(defvar-local claude-cluster--log-path nil)
+(defvar-local claude-cluster--log-job nil)
+
+(defvar claude-cluster-log-mode-map
+  (let ((map (make-sparse-keymap)))
+    (define-key map (kbd "g") #'claude-cluster-log-restart)
+    (define-key map (kbd "f") #'claude-cluster-log-find-file)
+    map))
+
+(define-derived-mode claude-cluster-log-mode special-mode "slurm-log"
+  "A job log followed with tail -F on the login node.
+g restart the tail, f open the whole file over TRAMP, q quit.
+New output scrolls the window while point is at the end."
+  (setq truncate-lines nil))
+
+(with-eval-after-load 'evil
+  (evil-set-initial-state 'claude-cluster-log-mode 'emacs))
+
+(defcustom claude-cluster-log-lines 2000
+  "Lines of a job log shown before following new output."
+  :type 'integer)
+
+(defun claude-cluster--log-filter (proc string)
+  "Append STRING, keeping windows that were at the end at the end."
+  (when (buffer-live-p (process-buffer proc))
+    (with-current-buffer (process-buffer proc)
+      (let* ((inhibit-read-only t)
+             (end (point-max))
+             (at-end (cl-remove-if-not (lambda (w) (= (window-point w) end))
+                                       (get-buffer-window-list nil nil t)))
+             (follow (= (point) end)))
+        (save-excursion
+          (goto-char end)
+          ;; tqdm-style progress bars redraw with \r: keep the last state
+          (insert (replace-regexp-in-string "[^\n]*\r\\([^\n]\\)" "\\1" string)))
+        (when follow (goto-char (point-max)))
+        (dolist (w at-end) (set-window-point w (point-max)))))))
+
+(defun claude-cluster--log-start ()
+  "(Re)start following this buffer's log."
+  (let ((inhibit-read-only t)
+        (default-directory (expand-file-name "~/")))
+    (when-let* ((p (get-buffer-process (current-buffer)))) (delete-process p))
+    (erase-buffer)
+    (make-process
+     :name (format "slurm-log-%s" claude-cluster--log-job)
+     :buffer (current-buffer)
+     :command (list "ssh" "-T" "-o" "BatchMode=yes" "-o" "ConnectTimeout=15"
+                    (claude-cluster--login-host claude-cluster--log-cluster)
+                    (format "tail -n %d -F %s" claude-cluster-log-lines
+                            (shell-quote-argument claude-cluster--log-path)))
+     :connection-type 'pipe
+     :noquery t
+     :filter #'claude-cluster--log-filter
+     :sentinel (lambda (proc event)
+                 (when (buffer-live-p (process-buffer proc))
+                   (with-current-buffer (process-buffer proc)
+                     (let ((inhibit-read-only t))
+                       (save-excursion
+                         (goto-char (point-max))
+                         (insert (propertize (format "\n[tail %s; g to restart]\n"
+                                                     (string-trim event))
+                                             'face 'warning))))))))))
+
+(defun claude-cluster--open-log (cluster jobid path)
+  "Follow PATH (JOBID's log on CLUSTER) in a buffer."
+  (let ((buf (get-buffer-create
+              (format "*slurm-log %s %s %s*" cluster jobid (file-name-nondirectory path)))))
+    (with-current-buffer buf
+      (unless (derived-mode-p 'claude-cluster-log-mode) (claude-cluster-log-mode))
+      (setq default-directory (expand-file-name "~/")
+            claude-cluster--log-cluster cluster
+            claude-cluster--log-job jobid
+            claude-cluster--log-path path)
+      (unless (process-live-p (get-buffer-process buf))
+        (claude-cluster--log-start))
+      (goto-char (point-max)))
+    (pop-to-buffer buf)))
+
+(defun claude-cluster-log-restart ()
+  "Restart following the log (e.g. after the connection dropped)."
+  (interactive)
+  (claude-cluster--log-start))
+
+(defun claude-cluster-log-find-file ()
+  "Open this log as a file over TRAMP via the login node (searchable, static)."
+  (interactive)
+  (find-file (format "/ssh:%s:%s"
+                     (claude-cluster--login-host claude-cluster--log-cluster)
+                     claude-cluster--log-path)))
+
+(defun claude-cluster--squeue-show-log (err)
+  (let* ((job (claude-cluster--squeue-job-or-error))
+         (cluster claude-cluster--squeue-cluster))
+    (claude-cluster--open-log
+     cluster (car job) (claude-cluster--job-log-path cluster (car job) err))))
+
+(defun claude-cluster-squeue-log ()
+  "Follow the output log of the job on this line."
+  (interactive)
+  (claude-cluster--squeue-show-log nil))
+
+(defun claude-cluster-squeue-log-err ()
+  "Follow the error log of the job on this line."
+  (interactive)
+  (claude-cluster--squeue-show-log t))
+
+(defun claude-cluster-squeue-find-log ()
+  "Open the output log of the job on this line as a file over TRAMP."
+  (interactive)
+  (let* ((job (claude-cluster--squeue-job-or-error))
+         (cluster claude-cluster--squeue-cluster))
+    (find-file (format "/ssh:%s:%s" (claude-cluster--login-host cluster)
+                       (claude-cluster--job-log-path cluster (car job))))))
+
+(defvar-local claude-cluster--details-job nil)
+
+(defvar claude-cluster-job-details-mode-map
+  (let ((map (make-sparse-keymap)))
+    (define-key map (kbd "g") #'claude-cluster-job-details-refresh)
+    (define-key map (kbd "o") #'claude-cluster-job-details-log)
+    (define-key map (kbd "e") #'claude-cluster-job-details-log-err)
+    map))
+
+(define-derived-mode claude-cluster-job-details-mode special-mode "slurm-job"
+  "scontrol show job.  o output log, e error log, g refresh, q quit."
+  (setq truncate-lines nil))
+
+(with-eval-after-load 'evil
+  (evil-set-initial-state 'claude-cluster-job-details-mode 'emacs))
+
+(defun claude-cluster-job-details-refresh ()
+  "Show the job's scontrol fields again."
+  (interactive)
+  (pcase-let* ((`(,cluster . ,jobid) claude-cluster--details-job)
+               (`(,code . ,out)
+                (claude-cluster--login
+                 cluster (format "scontrol show job %s" (shell-quote-argument jobid))))
+               (inhibit-read-only t))
+    (erase-buffer)
+    (insert (propertize (format "Job %s on %s  %s   [o output log  e error log  g refresh  q quit]"
+                                jobid cluster (format-time-string "%T"))
+                        'face 'font-lock-comment-face)
+            "\n\n"
+            (if (zerop code) out (format "scontrol failed: %s" out))
+            "\n")
+    ;; field names stand out
+    (goto-char (point-min))
+    (while (re-search-forward "\\(?:^\\| \\)\\([A-Za-z:]+\\)=" nil t)
+      (put-text-property (match-beginning 1) (match-end 1) 'face 'font-lock-variable-name-face))
+    (goto-char (point-min))))
+
+(defun claude-cluster-job-details-log ()
+  "Follow this job's output log."
+  (interactive)
+  (pcase-let ((`(,cluster . ,jobid) claude-cluster--details-job))
+    (claude-cluster--open-log cluster jobid (claude-cluster--job-log-path cluster jobid))))
+
+(defun claude-cluster-job-details-log-err ()
+  "Follow this job's error log."
+  (interactive)
+  (pcase-let ((`(,cluster . ,jobid) claude-cluster--details-job))
+    (claude-cluster--open-log cluster jobid (claude-cluster--job-log-path cluster jobid t))))
+
+(defun claude-cluster-squeue-details ()
+  "Show scontrol's details of the job on this line."
+  (interactive)
+  (let* ((job (claude-cluster--squeue-job-or-error))
+         (cluster claude-cluster--squeue-cluster)
+         (buf (get-buffer-create (format "*slurm-job %s %s*" cluster (car job)))))
+    (with-current-buffer buf
+      (claude-cluster-job-details-mode)
+      (setq default-directory (expand-file-name "~/")
+            claude-cluster--details-job (cons cluster (car job)))
+      (claude-cluster-job-details-refresh))
+    (pop-to-buffer buf)))
 
 (defun claude-cluster-squeue-cancel ()
   "scancel the job on this line."
   (interactive)
-  (let ((job (or (claude-cluster--squeue-job-at-point)
-                 (user-error "No job on this line"))))
+  (let ((job (claude-cluster--squeue-job-or-error)))
     (when (yes-or-no-p (format "scancel %s? " (car job)))
       (claude-cluster--login claude-cluster--squeue-cluster
                              (format "scancel %s" (shell-quote-argument (car job))))
