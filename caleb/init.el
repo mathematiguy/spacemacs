@@ -1017,6 +1017,7 @@ before packages are loaded."
       "aCq" 'claude-code-quit
       "aCk" 'claude-code-close
       "aCm" 'claude-code-transient                 ; menu of all commands
+      "aCo" 'claude-links-open                     ; open URL/file at point or selected
       ;; Cluster sessions (~/.emacs.d/caleb/claude-cluster.el)
       "aCn" 'claude-cluster-new                    ; new/reattach session on a node
       "aCl" 'claude-cluster-sessions               ; list all sessions & jump
@@ -1033,10 +1034,14 @@ before packages are loaded."
                   claude-cluster-restore-sessions))
       (autoload fn (expand-file-name "caleb/claude-cluster" user-emacs-directory)
         nil t))
+    (autoload 'claude-links-open
+      (expand-file-name "caleb/claude-links" user-emacs-directory) nil t)
     :config
     ;; Tags every Claude (local ones too) so it can be resumed after an
     ;; Emacs restart, and lists the open ones on exit.
     (require 'claude-cluster (expand-file-name "caleb/claude-cluster" user-emacs-directory))
+    ;; Clickable URLs and file paths in Claude buffers (mouse-1, C-c C-f).
+    (require 'claude-links (expand-file-name "caleb/claude-links" user-emacs-directory))
     ;; Outside a projectile project (no .git etc.), fall back to the current
     ;; directory instead of erroring "not part of a project".
     (advice-add 'claude-code-normalize-project-root :filter-args
