@@ -873,9 +873,18 @@ before packages are loaded."
   ;; LaTeX: wrap prose and comments while typing (M-q refills a paragraph) and show a guide at the wrap column.
   ;; The width is fill-column, which a project sets in its .dir-locals.el (controlled-generation-for-ocr: 118).
   ;; latex-mode is Emacs's own LaTeX mode, LaTeX-mode AUCTeX's (not installed, but harmless).
+  (defun caleb/latex-wrap-setup ()
+    "Break long lines between words, and use .dir-locals.el over TRAMP too.
+Emacs skips .dir-locals.el for remote files by default; enabling it just
+here avoids extra ssh round trips for every other remote file."
+    (setq-local word-wrap t)
+    (when (file-remote-p default-directory)
+      (let ((enable-remote-dir-locals t))
+        (hack-dir-local-variables-non-file-buffer))))
   (dolist (hook '(latex-mode-hook LaTeX-mode-hook))
     (add-hook hook #'auto-fill-mode)
-    (add-hook hook #'display-fill-column-indicator-mode))
+    (add-hook hook #'display-fill-column-indicator-mode)
+    (add-hook hook #'caleb/latex-wrap-setup))
 
   ;; First, explicitly set variable-pitch font to Garamond
   (custom-set-faces
