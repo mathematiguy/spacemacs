@@ -52,7 +52,13 @@ This function should only modify configuration layer settings."
      markdown
      multiple-cursors
      org
-     python
+     ;; black formats Python on save, at its default 88 columns; M-q wraps comments and
+     ;; docstrings to the same width. Flycheck's flake8/pylint read the width from a
+     ;; project's setup.cfg.
+     (python :variables
+             python-formatter 'black
+             python-format-on-save t
+             python-fill-column 88)
      slack
      spell-checking
      syntax-checking
@@ -542,7 +548,7 @@ It should only modify the values of Spacemacs settings."
    ;; `trailing' to delete only the whitespace at end of lines, `changed' to
    ;; delete only whitespace for changed lines or `nil' to disable cleanup.
    ;; (default nil)
-   dotspacemacs-whitespace-cleanup nil
+   dotspacemacs-whitespace-cleanup 'changed
 
    ;; If non-nil activate `clean-aindent-mode' which tries to correct
    ;; virtual indentation of simple modes. This can interfere with mode specific
@@ -863,6 +869,13 @@ before packages are loaded."
   (add-hook 'org-mode-hook
             (lambda ()
               (setq fill-column 100)))  ; Change 80 to your preferred width
+
+  ;; LaTeX: wrap prose and comments while typing (M-q refills a paragraph) and show a guide at the wrap column.
+  ;; The width is fill-column, which a project sets in its .dir-locals.el (controlled-generation-for-ocr: 118).
+  ;; latex-mode is Emacs's own LaTeX mode, LaTeX-mode AUCTeX's (not installed, but harmless).
+  (dolist (hook '(latex-mode-hook LaTeX-mode-hook))
+    (add-hook hook #'auto-fill-mode)
+    (add-hook hook #'display-fill-column-indicator-mode))
 
   ;; First, explicitly set variable-pitch font to Garamond
   (custom-set-faces

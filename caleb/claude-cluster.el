@@ -542,12 +542,22 @@ valid on every compute node).  Returns the path without the TRAMP prefix."
       (setf (alist-get host claude-cluster-host-dirs nil nil #'equal) dir)
       dir)))
 
+(defun claude-cluster--read-new-dir (start)
+  "Pick a directory from START; offer to create it if it doesn't exist.
+START may be a TRAMP path, in which case the directory is made there."
+  (let ((dir (read-directory-name "Run Claude in: " start nil nil)))
+    (unless (file-directory-p dir)
+      (unless (y-or-n-p (format "%s doesn't exist.  Create it? " dir))
+        (user-error "No directory to run Claude in"))
+      (make-directory dir t))
+    dir))
+
 (defun claude-cluster--read-dir-1 (host last)
   (require 'tramp-sh)
   (setq tramp-use-ssh-controlmaster-options nil)
   (let* ((prefix (format "/ssh:%s:" host))
          (start (concat prefix (file-name-as-directory (or last "~"))))
-         (picked (read-directory-name "Run Claude in: " start nil t))
+         (picked (claude-cluster--read-new-dir start))
          (local (or (file-remote-p picked 'localname) picked))
          ;; show ~ instead of /home/mila/... in history and prompts
          (home (file-remote-p (expand-file-name (concat prefix "~/")) 'localname))
@@ -587,10 +597,8 @@ With a prefix argument, a local session asks for Claude CLI options."
 
 (defun claude-cluster--new-local ()
   "Pick a local directory with Helm and start the usual claude-code session."
-  (let ((dir (read-directory-name "Run Claude in: "
-                                  (file-name-as-directory
-                                   (or claude-cluster-local-dir "~"))
-                                  nil t)))
+  (let ((dir (claude-cluster--read-new-dir
+              (file-name-as-directory (or claude-cluster-local-dir "~")))))
     (setq claude-cluster-local-dir (directory-file-name (abbreviate-file-name dir)))
     (let ((default-directory (file-name-as-directory (expand-file-name dir))))
       (claude-code-run))))
