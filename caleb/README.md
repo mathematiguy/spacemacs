@@ -82,11 +82,13 @@ git push
 |---|---|
 | `c` `b` `r` `p` `f` `q` `k` `m` | claude-code: start, switch, send region, prompt file, insert file path, quit, close, menu |
 | `n` | New Claude session: this PC, an ssh host, or a cluster node |
+| `N` | Same as `n`, but always starts another session with a fresh conversation |
 | `l` | List all Claude sessions and jump to one |
 | `K` / `x` | Kill a cluster Claude session / scancel a holder job |
 | `d` | Dired on the session directory via the login node |
 | `s` | Start a cluster node (CPU/GPU presets) and open a shell on it |
 | `t` | Terminal on this PC, an ssh host (ngahere) or a node on either cluster |
+| `T` | Same as `t`, but always opens another terminal (also `C-u` before `t`) |
 | `j` | `*squeue CLUSTER*` buffer: auto-refresh every 2s, running jobs first. `n`/`p` (`j`/`k`) move between jobs, `RET` job details, `o`/`e` follow the output/error log live, `f` open the log file, `t` shell on the node, `d` scancel, `g`, `q` |
 
 Other changes in `init.el`:

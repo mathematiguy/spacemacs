@@ -1046,17 +1046,21 @@ here avoids extra ssh round trips for every other remote file."
       "aCo" 'claude-links-open                     ; open URL/file at point or selected
       ;; Cluster sessions (~/.emacs.d/caleb/claude-cluster.el)
       "aCn" 'claude-cluster-new                    ; new/reattach session on a node
+      "aCN" 'claude-cluster-new-session            ; same, but always another session
       "aCl" 'claude-cluster-sessions               ; list all sessions & jump
       "aCK" 'claude-cluster-kill-session           ; stop a cluster session
       "aCx" 'claude-cluster-end-job                ; scancel a holder job
       "aCd" 'claude-cluster-dired                  ; session dir via login node
       "aCj" 'claude-cluster-squeue                 ; your squeue in a buffer
       "aCs" 'claude-cluster-start-node             ; allocate a node (CPU/GPU) + shell
-      "aCt" 'claude-cluster-node-shell)            ; terminal: PC, ssh host, job node, or new node
-    (dolist (fn '(claude-cluster-new claude-cluster-sessions
+      "aCt" 'claude-cluster-node-shell             ; terminal: PC, ssh host, job node, or new node
+      "aCT" 'claude-cluster-node-shell-new)        ; same, but always another terminal
+    (dolist (fn '(claude-cluster-new claude-cluster-new-session
+                  claude-cluster-sessions
                   claude-cluster-kill-session claude-cluster-end-job
                   claude-cluster-dired claude-cluster-start-node
-                  claude-cluster-node-shell claude-cluster-squeue
+                  claude-cluster-node-shell claude-cluster-node-shell-new
+                  claude-cluster-squeue
                   claude-cluster-restore-sessions))
       (autoload fn (expand-file-name "caleb/claude-cluster" user-emacs-directory)
         nil t))
