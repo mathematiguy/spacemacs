@@ -882,6 +882,23 @@ before packages are loaded."
    '(variable-pitch ((t (:family "EB Garamond" :height 160))))
    )
 
+  ;; Monokai leaves the ANSI/terminal blues at Emacs's defaults (blue1/blue2),
+  ;; which are unreadable on a dark background.  Lighten every face that
+  ;; inherits them: vterm, eat, term, shell, compilation, Claude buffers.
+  (custom-set-faces
+   '(ansi-color-blue ((t (:foreground "#6A9FFF" :background "#6A9FFF"))))
+   '(ansi-color-bright-blue ((t (:foreground "#9CC2FF" :background "#9CC2FF"))))
+   '(term-color-blue ((t (:foreground "#6A9FFF" :background "#6A9FFF"))))
+   '(term-color-bright-blue ((t (:foreground "#9CC2FF" :background "#9CC2FF"))))
+   '(vterm-color-blue ((t (:foreground "#6A9FFF" :background "#6A9FFF"))))
+   '(vterm-color-bright-blue ((t (:foreground "#9CC2FF" :background "#9CC2FF"))))
+   '(eat-term-color-4 ((t (:foreground "#6A9FFF" :background "#6A9FFF"))))
+   '(eat-term-color-12 ((t (:foreground "#9CC2FF" :background "#9CC2FF"))))
+   '(info-indented-text ((t (:foreground "#9CC2FF"))))
+   '(alert-low-face ((t (:foreground "#9CC2FF"))))
+   '(custom-set ((t (:foreground "#9CC2FF"))))
+   '(persp-face-lighter-buffer-not-in-persp ((t (:foreground "#9CC2FF")))))
+
   ;; Set the main text content face
   ;; Vibrant org-mode heading colors optimized for dark Monokai theme
   (with-eval-after-load 'org
