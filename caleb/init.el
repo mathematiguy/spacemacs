@@ -885,6 +885,62 @@ here avoids extra ssh round trips for every other remote file."
     (add-hook hook #'auto-fill-mode)
     (add-hook hook #'display-fill-column-indicator-mode)
     (add-hook hook #'caleb/latex-wrap-setup))
+  (defvar caleb/latex-prose-environments
+    '("document" "abstract" "itemize" "enumerate" "description" "quote" "quotation")
+    "Environments whose text `caleb/latex-fill-buffer' rewraps.")
+  (defun caleb/latex-fill-buffer ()
+    "Rewrap the prose in this LaTeX buffer at `fill-column'.
+Leaves alone the preamble, comments, display math, environments not in
+`caleb/latex-prose-environments' (tables, figures, equations, code), and
+paragraphs containing a comment, \\\\ or \\verb, where joining lines could
+change the output."
+    (interactive "*")
+    (let ((structural (concat "[ \t]*\\(?:$\\|%\\|\\\\\\(?:begin\\|end\\|part\\|chapter\\|\\(?:sub\\)*section"
+                              "\\|\\(?:sub\\)?paragraph\\|label\\|caption\\|input\\|include\\|bibliography"
+                              "\\|bibliographystyle\\|maketitle\\|appendix\\|newpage\\|clearpage\\|centering"
+                              "\\|vspace\\|hspace\\|newcommand\\|renewcommand\\|def\\|setlength\\)\\*?\\(?:[^a-zA-Z*]\\|$\\)\\)"))
+          (risky "\\(?:^\\|[^\\]\\)%\\|\\\\\\\\\\|\\\\verb\\|\\\\lstinline\\|\\\\\\[\\|\\\\\\]\\|\\$\\$")
+          (case-fold-search nil)
+          (count 0))
+      (save-excursion
+        (goto-char (point-min))
+        (when (re-search-forward "^[ \t]*\\\\begin{document}" nil t)
+          (forward-line 1))
+        (while (not (or (eobp) (looking-at "[ \t]*\\\\end{document}")))
+          (cond
+           ;; an environment that isn't prose: skip to its matching \end
+           ((and (looking-at "[ \t]*\\\\begin{\\([^}\n]+\\)}")
+                 (not (member (match-string 1) caleb/latex-prose-environments)))
+            (let ((re (format "\\\\\\(begin\\|end\\){%s}" (regexp-quote (match-string 1))))
+                  (depth 0) (done nil))
+              (while (not done)
+                (if (not (re-search-forward re nil t))
+                    (progn (goto-char (point-max)) (setq done t))
+                  (setq depth (+ depth (if (equal (match-string 1) "begin") 1 -1))
+                        done (<= depth 0))))
+              (forward-line 1)))
+           ;; display math: skip to the line that closes it
+           ((looking-at "[ \t]*\\(\\\\\\[\\|\\$\\$\\)")
+            (let ((close (if (equal (match-string 1) "$$") "$$" "\\]")))
+              (goto-char (match-end 0))
+              (unless (search-forward close nil t) (goto-char (point-max)))
+              (forward-line 1)))
+           ((looking-at structural) (forward-line 1))
+           (t
+            (let ((beg (point)) (end (make-marker)))
+              (forward-line 1)
+              (while (not (or (eobp) (looking-at structural)
+                              (looking-at "[ \t]*\\(?:\\\\item\\(?:[^a-zA-Z]\\|$\\)\\|\\\\\\[\\|\\$\\$\\)")))
+                (forward-line 1))
+              (set-marker end (point))
+              (unless (save-excursion (goto-char beg) (re-search-forward risky end t))
+                (let ((old (buffer-substring-no-properties beg end)))
+                  (fill-region-as-paragraph beg end)
+                  (unless (equal old (buffer-substring-no-properties beg end))
+                    (setq count (1+ count)))))
+              (goto-char end)
+              (set-marker end nil))))))
+      (message "Rewrapped %d paragraph%s at column %d" count (if (= count 1) "" "s") fill-column)))
 
   ;; First, explicitly set variable-pitch font to Garamond
   (custom-set-faces
