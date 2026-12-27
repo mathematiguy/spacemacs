@@ -21,6 +21,12 @@
 ;; PDF left open overnight, after the cluster login lapsed, meant a fresh
 ;; login attempt to the cluster every few seconds until morning.
 ;;
+;; Files on a filesystem the jump host shares (see
+;; `remote-pdf-revert-shared-path-regexp') are checked on the jump host
+;; itself.  sshd allows 10 sessions per connection by default, and terminals
+;; plus TRAMP can use up all of them on a compute node, so that checks there
+;; are refused.
+;;
 ;; Turned on for remote ssh/scp/rsync files from `pdf-view-mode-hook'.
 ;; Toggle a buffer with M-x remote-pdf-revert-mode.
 
@@ -43,6 +49,11 @@
 (defcustom remote-pdf-revert-max-backoff 600
   "Most seconds to wait between checks after the host stopped answering."
   :type 'number)
+
+(defcustom remote-pdf-revert-shared-path-regexp "\\`\\(?:~/\\|/home/\\)"
+  "Remote paths that are the same file on a node and on its jump host.
+These are checked on the jump host.  Nil means always ask the node."
+  :type '(choice (const :tag "None" nil) regexp))
 
 (defvar remote-pdf-revert--timer nil)
 
@@ -80,17 +91,29 @@
       (puthash args jump remote-pdf-revert--jump-cache))
     (unless (eq jump 'none) jump)))
 
-(defun remote-pdf-revert--may-connect-p (args)
-  "Non-nil if a check with ssh ARGS can't start a new login on a jump host.
-Fine if a master to the host itself is up, or, for a host behind a
-ProxyJump, if one to the jump host is (a single hop only; anything
-fancier is never polled).  Direct hosts are always fine: BatchMode
-keeps their check from prompting, and failures back off."
-  (let ((jump (remote-pdf-revert--jump-host args)))
-    (or (null jump)
-        (apply #'remote-pdf-revert--ssh-ok "-O" "check" args)
-        (and (not (string-match-p "," jump))
-             (remote-pdf-revert--ssh-ok "-O" "check" jump)))))
+(defun remote-pdf-revert--route (args path)
+  "Return the ssh arguments to check PATH on the host in ARGS, or nil.
+Nil means a check now could start a new login on a jump host.  Direct
+hosts are always fine: BatchMode keeps their check from prompting, and
+failures back off.  Behind a ProxyJump, use a running master, to the jump
+host if PATH is shared with it and otherwise to the node; failing that,
+reach the node through the jump host's master (a single hop only;
+anything fancier is never polled)."
+  (let* ((jump (remote-pdf-revert--jump-host args))
+         (jump-up (and jump
+                       (not (string-match-p "," jump))
+                       (remote-pdf-revert--ssh-ok "-O" "check" jump)))
+         ;; If the master refuses the session, ssh would go on to log in
+         ;; afresh; a ProxyCommand that fails stops it.
+         (master-only '("-o" "ControlMaster=no" "-o" "ProxyCommand=false")))
+    (cond
+     ((null jump) args)
+     ((and jump-up remote-pdf-revert-shared-path-regexp
+           (string-match-p remote-pdf-revert-shared-path-regexp path))
+      (append master-only (list jump)))
+     ((apply #'remote-pdf-revert--ssh-ok "-O" "check" args)
+      (append master-only args))
+     (jump-up args))))
 
 (defun remote-pdf-revert--target (file)
   "Return (SSH-ARGS . REMOTE-PATH) for FILE, or nil if plain ssh won't do."
@@ -112,13 +135,20 @@ keeps their check from prompting, and failures back off."
       (concat "\"$HOME\"/" (shell-quote-argument (substring path 2)))
     (shell-quote-argument path)))
 
+(defun remote-pdf-revert--visited-mtime ()
+  "The mtime of the version in this buffer, as `stat -c %Y' prints it, or nil."
+  (let ((time (visited-file-modtime)))
+    (and (consp time) (format-time-string "%s" time))))
+
 (defun remote-pdf-revert--check (buf)
   "Start a background mtime check for BUF."
   (with-current-buffer buf
-    (let ((target (remote-pdf-revert--target buffer-file-name)))
+    (let* ((target (remote-pdf-revert--target buffer-file-name))
+           (route (and target
+                       (remote-pdf-revert--route (car target) (cdr target)))))
       (cond
        ((not target) (remote-pdf-revert-mode -1))
-       ((not (remote-pdf-revert--may-connect-p (car target)))
+       ((not route)
         ;; e.g. the cluster login lapsed: wait, without trying to log in
         (setq remote-pdf-revert--next-check
               (+ (float-time) (* 10 remote-pdf-revert-interval))))
@@ -128,8 +158,8 @@ keeps their check from prompting, and failures back off."
                 (make-process
                  :name "remote-pdf-revert"
                  :buffer (generate-new-buffer " *remote-pdf-revert*")
-                 :command (append '("ssh" "-o" "BatchMode=yes" "-o" "ConnectTimeout=10")
-                                  (car target)
+                 :command (append '("ssh" "-T" "-o" "BatchMode=yes" "-o" "ConnectTimeout=10")
+                                  route
                                   (list (concat "stat -c %Y -- "
                                                 (remote-pdf-revert--shell-path (cdr target)))))
                  :noquery t
@@ -212,7 +242,7 @@ Checks run in the background only while the buffer is visible."
   :lighter nil
   (if remote-pdf-revert-mode
       (progn
-        (setq remote-pdf-revert--mtime nil
+        (setq remote-pdf-revert--mtime (remote-pdf-revert--visited-mtime)
               remote-pdf-revert--pending nil
               remote-pdf-revert--failures 0
               remote-pdf-revert--next-check 0)

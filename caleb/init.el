@@ -871,13 +871,14 @@ before packages are loaded."
               (setq fill-column 100)))  ; Change 80 to your preferred width
 
   ;; LaTeX: wrap prose and comments while typing (M-q refills a paragraph) and show a guide at the wrap column.
-  ;; The width is fill-column, which a project sets in its .dir-locals.el (controlled-generation-for-ocr: 118).
+  ;; The width is fill-column: 118 here, unless a project's .dir-locals.el sets its own (applied after it).
   ;; latex-mode is Emacs's own LaTeX mode, LaTeX-mode AUCTeX's (not installed, but harmless).
   (defun caleb/latex-wrap-setup ()
-    "Break long lines between words, and use .dir-locals.el over TRAMP too.
+    "Wrap at 118, between words, and use .dir-locals.el over TRAMP too.
 Emacs skips .dir-locals.el for remote files by default; enabling it just
 here avoids extra ssh round trips for every other remote file."
     (setq-local word-wrap t)
+    (setq-local fill-column 118) ; before .dir-locals.el, which may override it
     (when (file-remote-p default-directory)
       (let ((enable-remote-dir-locals t))
         (hack-dir-local-variables-non-file-buffer))))
