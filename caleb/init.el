@@ -943,6 +943,10 @@ change the output."
               (set-marker end nil))))))
       (message "Rewrapped %d paragraph%s at column %d" count (if (= count 1) "" "s") fill-column)))
 
+  ;; M-= and SPC x c count LaTeX words as printed, not as typed.
+  (with-eval-after-load 'tex-mode
+    (load (expand-file-name "caleb/latex-word-count" user-emacs-directory) t t))
+
   ;; First, explicitly set variable-pitch font to Garamond
   (custom-set-faces
    '(variable-pitch ((t (:family "EB Garamond" :height 160))))
@@ -1025,6 +1029,10 @@ change the output."
   (autoload 'remote-pdf-revert-maybe
     (expand-file-name "caleb/remote-pdf-revert" user-emacs-directory))
   (add-hook 'pdf-view-mode-hook #'remote-pdf-revert-maybe)
+
+  ;; Centre pages shorter than the window (e.g. at fit-width) vertically.
+  (with-eval-after-load 'pdf-view
+    (load (expand-file-name "caleb/pdf-center" user-emacs-directory) t t))
 
   ;; Assign fill-region to C-c f
   (global-set-key (kbd "C-c f") 'fill-region)

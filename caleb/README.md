@@ -6,6 +6,7 @@ The `mathematiguy` branch of my Spacemacs fork carries my personal config in thi
 |---|---|
 | `init.el` | My dotfile (what normally lives at `~/.spacemacs`). `~/.spacemacs` is a symlink to it. |
 | `claude-cluster.el` | Claude Code / Slurm helpers for the Mila and Lynx clusters (sessions, nodes, terminals, squeue). |
+| `latex-word-count.el` | In LaTeX buffers, `M-=` and `SPC x c` count the words as printed, with the source count beside it. |
 
 ## Setting up a new machine (e.g. ngahere)
 
