@@ -140,7 +140,8 @@ set -g status-right \"#H\"
 (defvar-local claude-cluster--session nil)
 (defvar-local claude-cluster--dir nil)
 (defvar-local claude-cluster--local-session nil
-  "Number (a string) of an extra local session in a project, e.g. \"2\".")
+  "Local session's number as a string, e.g. \"2\"; \"\" for the first one.
+Nil in a plain `claude-code-run' session at a project's root.")
 (defvar-local claude-cluster--shell-node nil
   "Node (or ssh host) the vterm in this buffer is logged in to.")
 (defvar-local claude-cluster--squeue-cluster nil
@@ -579,6 +580,9 @@ START may be a TRAMP path, in which case the directory is made there."
 ;;;###autoload
 (defun claude-cluster-new (&optional new)
   "Start a Claude Code session: on this PC, an ssh host, or the cluster.
+The default, \"here\", runs it on the machine and in the directory of the
+current buffer (a file, dired, terminal or Claude session).  The other
+entries ask for a directory.
 With a prefix argument, a local session asks for Claude CLI options.
 From Lisp, NEW non-nil always starts another session, with a fresh
 conversation, instead of reattaching (see `claude-cluster-new-session')."
@@ -589,14 +593,21 @@ conversation, instead of reattaching (see `claude-cluster-new-session')."
                                    c))
                            (claude-cluster--names)))
          (pc "This PC")
-         (cands (append (list pc) (claude-cluster--ssh-hosts) (mapcar #'car clusters)))
-         (default (if (member claude-cluster-last-target cands)
-                      claude-cluster-last-target pc))
+         (here (claude-cluster--here))
+         (here-label (and here (claude-cluster--here-label here)))
+         (cands (append (and here (list here-label))
+                        (list pc) (claude-cluster--ssh-hosts) (mapcar #'car clusters)))
+         (default (cond (here here-label)
+                        ((member claude-cluster-last-target cands)
+                         claude-cluster-last-target)
+                        (t pc)))
          (target (completing-read (format "Run Claude on (%s): " default)
                                   cands nil t nil nil default))
          (cluster (cdr (assoc target clusters))))
-    (setq claude-cluster-last-target target)
-    (cond ((equal target pc) (claude-cluster--new-local new))
+    (unless (and here (equal target here-label))
+      (setq claude-cluster-last-target target))
+    (cond ((and here (equal target here-label)) (claude-cluster--new-here here new))
+          ((equal target pc) (claude-cluster--new-local new))
           (cluster (claude-cluster--new-cluster cluster new))
           (t (claude-cluster--new-on-host target new)))))
 
@@ -626,8 +637,7 @@ RESUME is as for `claude-cluster--claude-cmd'."
     (with-current-buffer (get-buffer-create
                           (claude-cluster--local-buffer-name dir session))
       (claude-code-vterm-mode)
-      (unless (equal session "")
-        (setq claude-cluster--local-session session))
+      (setq claude-cluster--local-session session)
       (current-buffer))))
 
 (defun claude-cluster--run-another-local ()
@@ -650,6 +660,41 @@ With NEW, start another one if it is already running."
     (setq claude-cluster-local-dir (directory-file-name (abbreviate-file-name dir)))
     (let ((default-directory (file-name-as-directory (expand-file-name dir))))
       (if new (claude-cluster--run-another-local) (claude-code-run)))))
+
+(defun claude-cluster--run-local-in (dir &optional new)
+  "Run (or switch to) local Claude in exactly DIR, even inside a project.
+`claude-code-run' alone would start it in the project's root.  With NEW,
+start another one if it is already running."
+  (let* ((dir (directory-file-name (expand-file-name dir)))
+         (default-directory (file-name-as-directory dir))
+         (root (projectile-project-root))
+         (run (if new #'claude-cluster--run-another-local #'claude-code-run)))
+    (if (or (null root) (file-equal-p root dir))
+        (funcall run)
+      (cl-letf (((symbol-function 'projectile-project-root) (lambda (&rest _) dir)))
+        (funcall run))
+      ;; claude-code would look for this buffer under the project root's name
+      (with-current-buffer (claude-cluster--local-buffer-name dir "")
+        (unless claude-cluster--local-session
+          (setq claude-cluster--local-session ""))))))
+
+(defun claude-cluster--new-here (here &optional new)
+  "Start Claude at HERE, a (NODE . DIR) from `claude-cluster--here'.
+On a login node, or a node whose job has ended, ask for a compute node and
+use the same directory there.  NEW is as for `claude-cluster-new'."
+  (let* ((node (car here))
+         (dir (directory-file-name (cdr here)))
+         (login (and node (claude-cluster--login-cluster
+                           (replace-regexp-in-string "\\`.*@" "" node))))
+         (cluster (and node (or login (claude-cluster--node-cluster node)))))
+    (when cluster (claude-cluster--ensure-login cluster))
+    (cond ((null node) (claude-cluster--run-local-in dir new))
+          ((and cluster
+                (or login
+                    (not (cl-find node (claude-cluster--running-jobs cluster)
+                                  :key (lambda (j) (plist-get j :node)) :test #'equal))))
+           (claude-cluster--new-cluster cluster new dir))
+          (t (claude-cluster--new-on-host node new dir)))))
 
 (defun claude-cluster--unique-session (name node &optional cluster)
   "Return NAME, or NAME-2, NAME-3, … if it is already in use.
@@ -687,18 +732,23 @@ time is added instead, so a session there is never reattached by mistake."
                           nil nil default-name))))
     (if (string-match-p "[A-Za-z0-9]" s) s "claude")))
 
-(defun claude-cluster--new-on-host (host &optional new)
-  "Start (or reattach) a tmux Claude session on ssh HOST.
-With NEW, never reattach: make the name unique and start afresh."
-  (let* ((dir (claude-cluster--read-dir host))
+(defun claude-cluster--new-on-host (host &optional new dir)
+  "Start (or reattach) a tmux Claude session on HOST, in DIR or a picked one.
+HOST is an ssh host or a compute node.  With NEW, never reattach: make the
+name unique and start afresh."
+  (let* ((dir (or dir (claude-cluster--read-dir host)))
          (session (claude-cluster--read-session-name dir))
-         (session (if new (claude-cluster--unique-session session host) session))
+         (session (if new
+                      (claude-cluster--unique-session
+                       session host (claude-cluster--node-cluster host))
+                    session))
          (continue (unless new
                      (y-or-n-p "Continue the last conversation in this directory? "))))
     (claude-cluster--open host session dir continue)))
 
-(defun claude-cluster--new-cluster (cluster &optional new)
+(defun claude-cluster--new-cluster (cluster &optional new dir)
   "Start a Claude Code session on a CLUSTER node (or reattach to one).
+It runs in DIR, or a directory you pick.
 With NEW, never reattach: make the name unique and start afresh."
   (claude-cluster--ensure-login cluster)
   (let* ((jobs (claude-cluster--running-jobs cluster))
@@ -710,7 +760,7 @@ With NEW, never reattach: make the name unique and start afresh."
          (node (cdr (assoc (completing-read (format "Node on %s: " cluster) cands nil t)
                            cands)))
          (sbatch-args (unless node (claude-cluster--read-sbatch-args cluster)))
-         (dir (claude-cluster--read-dir (claude-cluster--login-host cluster)))
+         (dir (or dir (claude-cluster--read-dir (claude-cluster--login-host cluster))))
          (session (claude-cluster--read-session-name dir))
          (session (if new (claude-cluster--unique-session session node cluster) session))
          (continue (unless new
@@ -835,9 +885,65 @@ PROMPT_COMMAND=\"__claude_cluster_cd${PROMPT_COMMAND:+;$PROMPT_COMMAND}\""
 Each prompt sends the directory to Emacs (vterm's OSC 51;E message),
 which calls `claude-cluster-shell-cd'.")
 
-(defun claude-cluster--open-shell (node &optional new)
+(declare-function tramp-dissect-file-name "tramp")
+(declare-function tramp-file-name-method "tramp")
+(declare-function tramp-file-name-user "tramp")
+(declare-function tramp-file-name-host "tramp")
+(declare-function tramp-file-name-port "tramp")
+(declare-function tramp-file-name-hop "tramp")
+(declare-function tramp-file-name-localname "tramp")
+
+(defun claude-cluster--host-node (host)
+  "Inverse of `claude-cluster--host': the node name if HOST is a cluster node's."
+  (or (cl-loop for (_ . plist) in claude-cluster-clusters
+               for node = (string-remove-suffix (plist-get plist :node-domain) host)
+               when (string-match-p (plist-get plist :node-regexp) node)
+               return node)
+      host))
+
+(defun claude-cluster--here ()
+  "Where this buffer is, as (NODE . DIR); NODE is nil on this PC.
+Return nil if a terminal can't be opened there (e.g. inside a container),
+or if the buffer isn't about any directory (*scratch* and the like, in ~)."
+  (if (not (file-remote-p default-directory))
+      (let ((dir (expand-file-name default-directory)))
+        (and (file-directory-p dir)
+             (or buffer-file-name
+                 (derived-mode-p 'vterm-mode 'dired-mode)
+                 (not (equal (file-name-as-directory dir) (expand-file-name "~/"))))
+             (cons nil dir)))
+    (let* ((v (tramp-dissect-file-name default-directory))
+           (method (tramp-file-name-method v))
+           (host (tramp-file-name-host v))
+           (user (tramp-file-name-user v))
+           (dir (tramp-file-name-localname v))
+           (dir (if (member dir '(nil "")) "~" dir))
+           (sudo (member method '("sudo" "su" "doas" "sudoedit"))))
+      (cond
+       ;; root's view of a file: open your own shell on the same machine
+       ((and sudo (not (tramp-file-name-hop v))) (cons nil dir))
+       ((tramp-file-name-port v) nil)
+       ((or sudo (member method '("ssh" "sshx" "scp" "scpx" "rsync" "sftp")))
+        (let ((node (claude-cluster--host-node host)))
+          (cons (if (and user (not sudo) (not (claude-cluster--node-p node)))
+                    (concat user "@" node)
+                  node)
+                dir)))))))
+
+(defun claude-cluster--here-label (here)
+  "Prompt entry for HERE, a (NODE . DIR) from `claude-cluster--here'."
+  (format "here     %s:%s" (or (car here) "This PC")
+          (if (car here) (cdr here) (abbreviate-file-name (cdr here)))))
+
+(defun claude-cluster--open-local-shell (dir &optional new)
+  "Open (or switch to) a vterm on this PC in DIR; with NEW, always another."
+  (let ((default-directory (file-name-as-directory (expand-file-name dir))))
+    (vterm (if new (generate-new-buffer-name "*shell@local*") "*shell@local*"))))
+
+(defun claude-cluster--open-shell (node &optional new dir)
   "Open (or switch to) a vterm ssh'd into NODE.
-With NEW, always open another terminal (*shell@NODE*<2>, …)."
+With NEW, always open another terminal (*shell@NODE*<2>, …).
+A newly opened one starts in DIR, by default the home directory."
   (let* ((bufname (format "*shell@%s*" node))
          (existing (get-buffer bufname)))
     (when (and new existing (get-buffer-process existing))
@@ -848,14 +954,18 @@ With NEW, always open another terminal (*shell@NODE*<2>, …)."
       (when existing (kill-buffer existing))
       (let* ((default-directory (expand-file-name "~/"))
              (remote (format "exec bash --rcfile <(printf '%%s\\n' %s) -i"
-                             (shell-quote-argument claude-cluster--shell-rc)))
+                             (shell-quote-argument
+                              ;; last, so no startup file can cd away again
+                              (concat claude-cluster--shell-rc
+                                      (when dir
+                                        (concat "\ncd -- " (claude-cluster--rquote dir)))))))
              (vterm-shell (format "ssh -t %s %s" (claude-cluster--host node)
                                   (shell-quote-argument remote)))
              (buf (vterm bufname)))
         ;; find-file / dired from this buffer browse the node, following cd
         (with-current-buffer buf
           (setq claude-cluster--shell-node node
-                default-directory (claude-cluster--tramp-dir node "~")))
+                default-directory (claude-cluster--tramp-dir node (or dir "~"))))
         buf))))
 
 (defun claude-cluster--node-ready (node)
@@ -890,6 +1000,9 @@ started on it with `claude-cluster-new'."
 
 (defun claude-cluster-node-shell (&optional new)
   "Open a terminal on this PC, an ssh host (e.g. ngahere) or a cluster node.
+The default, \"here\", opens a new one on the machine and in the directory
+of the current buffer (a file, dired, terminal or Claude session).  The
+other entries start in the home directory.
 A cluster's nodes are listed only while you're logged in to it; when
 you're not, a \"log in\" entry opens its 2FA login instead.  The last
 entry allocates a new node, as `claude-cluster-start-node' does.
@@ -897,11 +1010,14 @@ With a prefix argument NEW, open another terminal even if one is
 already open there, instead of switching to it."
   (interactive "P")
   (let* ((pc "This PC")
+         (here (claude-cluster--here))
+         (here-label (and here (claude-cluster--here-label here)))
          (clusters (claude-cluster--names))
          (logged-in (claude-cluster--logged-in-clusters))
          (jobs (cl-loop for c in logged-in
                         nconc (ignore-errors (claude-cluster--running-jobs c))))
          (cands (append
+                 (and here (list (cons here-label (cons 'here here))))
                  (list (cons pc 'local))
                  (cl-loop for c in clusters
                           unless (member c logged-in)
@@ -918,17 +1034,19 @@ already open there, instead of switching to it."
                            (cons (format "%-8s start a new node (CPU/GPU)…" c)
                                  (cons 'start c)))
                          clusters)))
-         (default (if (assoc claude-cluster-last-shell-target cands)
-                      claude-cluster-last-shell-target pc))
+         (default (cond (here here-label)
+                        ((assoc claude-cluster-last-shell-target cands)
+                         claude-cluster-last-shell-target)
+                        (t pc)))
          (choice (completing-read (format "Terminal on (%s): " default)
                                   cands nil t nil nil default))
          (target (cdr (assoc choice cands))))
     (unless (consp target)
       (setq claude-cluster-last-shell-target choice))
     (pcase target
-      ('local (let ((default-directory (expand-file-name "~/")))
-                (vterm (if new (generate-new-buffer-name "*shell@local*")
-                         "*shell@local*"))))
+      (`(here nil . ,dir) (claude-cluster--open-local-shell dir t))
+      (`(here ,node . ,dir) (claude-cluster--open-shell node t dir))
+      ('local (claude-cluster--open-local-shell "~" new))
       (`(login . ,c) (claude-cluster--ensure-login c))
       (`(start . ,c) (claude-cluster--start-node-on c))
       (_ (claude-cluster--open-shell target new)))))
@@ -942,8 +1060,10 @@ already open there, instead of switching to it."
 ;;;; squeue buffer
 
 (defcustom claude-cluster-squeue-format
-  "%.10i %.9P %.30j %.2t %.10M %.10L %.4D %.4C %.8m %.16b %R"
-  "Format passed to squeue -o for `claude-cluster-squeue'."
+  "%.10i %.9P %.30j %.2t %.10M %.10L %.4D %.4C %.8m %.16b %.5y %R"
+  "Format passed to squeue -o for `claude-cluster-squeue'.
+%y is the job's nice value.  Keep %R (node list or pending reason) last:
+the buffer takes a job's node from the last field."
   :type 'string)
 
 (defvar claude-cluster-squeue-mode-map

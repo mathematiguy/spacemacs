@@ -1110,7 +1110,7 @@ change the output."
       "aCm" 'claude-code-transient                 ; menu of all commands
       "aCo" 'claude-links-open                     ; open URL/file at point or selected
       ;; Cluster sessions (~/.emacs.d/caleb/claude-cluster.el)
-      "aCn" 'claude-cluster-new                    ; new/reattach session on a node
+      "aCn" 'claude-cluster-new                    ; new/reattach session: here (same dir & machine), PC, ssh host or node
       "aCN" 'claude-cluster-new-session            ; same, but always another session
       "aCl" 'claude-cluster-sessions               ; list all sessions & jump
       "aCK" 'claude-cluster-kill-session           ; stop a cluster session
@@ -1118,7 +1118,7 @@ change the output."
       "aCd" 'claude-cluster-dired                  ; session dir via login node
       "aCj" 'claude-cluster-squeue                 ; your squeue in a buffer
       "aCs" 'claude-cluster-start-node             ; allocate a node (CPU/GPU) + shell
-      "aCt" 'claude-cluster-node-shell             ; terminal: PC, ssh host, job node, or new node
+      "aCt" 'claude-cluster-node-shell             ; terminal: here (same dir & machine), PC, ssh host, job node, or new node
       "aCT" 'claude-cluster-node-shell-new)        ; same, but always another terminal
     (dolist (fn '(claude-cluster-new claude-cluster-new-session
                   claude-cluster-sessions

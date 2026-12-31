@@ -82,7 +82,7 @@ git push
 | Key | Command |
 |---|---|
 | `c` `b` `r` `p` `f` `q` `k` `m` | claude-code: start, switch, send region, prompt file, insert file path, quit, close, menu |
-| `n` | New Claude session: this PC, an ssh host, or a cluster node |
+| `n` | New Claude session: here (the current buffer's machine and directory, the default), this PC, an ssh host, or a cluster node |
 | `N` | Same as `n`, but always starts another session with a fresh conversation |
 | `l` | List all Claude sessions and jump to one |
 | `K` / `x` | Kill a cluster Claude session / scancel a holder job |
