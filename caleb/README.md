@@ -7,6 +7,7 @@ The `mathematiguy` branch of my Spacemacs fork carries my personal config in thi
 | `init.el` | My dotfile (what normally lives at `~/.spacemacs`). `~/.spacemacs` is a symlink to it. |
 | `claude-cluster.el` | Claude Code / Slurm helpers for the Mila and Lynx clusters (sessions, nodes, terminals, squeue). |
 | `latex-word-count.el` | In LaTeX buffers, `M-=` and `SPC x c` count the words as printed, with the source count beside it. |
+| `zotero.el` | `SPC a z` searches the Zotero library in Helm: open PDFs, cite, copy entries to a paper's `.bib`. |
 
 ## Setting up a new machine (e.g. ngahere)
 
@@ -76,6 +77,13 @@ git fetch upstream
 git merge upstream/develop     # conflicts are unlikely: this branch only adds caleb/
 git push
 ```
+
+## Zotero (`SPC a z`)
+
+Lists the whole Zotero library; type to filter by author, title, year or keyword. `RET` opens the PDF, `TAB` lists the
+other actions (cite, copy the entry to this paper's `.bib`, web page, show in Zotero, notes in `~/org/papers`), and
+`C-SPC` marks several papers. Needs Zotero with the Better BibTeX plugin. The library is exported again when it has
+changed (`SPC u SPC a z` forces it); with Zotero closed, the last export is used.
 
 ## Key bindings added (`SPC a C …`)
 

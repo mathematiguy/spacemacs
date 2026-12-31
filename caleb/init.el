@@ -89,6 +89,7 @@ This function should only modify configuration layer settings."
      chess
      format-all
      go
+     helm-bibtex  ;; Zotero search (caleb/zotero.el)
      isend-mode
      markdown-mode
      multi-term
@@ -1033,6 +1034,10 @@ change the output."
   ;; Centre pages shorter than the window (e.g. at fit-width) vertically.
   (with-eval-after-load 'pdf-view
     (load (expand-file-name "caleb/pdf-center" user-emacs-directory) t t))
+
+  ;; SPC a z searches the Zotero library (caleb/zotero.el).
+  (autoload 'caleb/zotero (expand-file-name "caleb/zotero" user-emacs-directory) nil t)
+  (spacemacs/set-leader-keys "az" 'caleb/zotero)
 
   ;; Assign fill-region to C-c f
   (global-set-key (kbd "C-c f") 'fill-region)
