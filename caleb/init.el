@@ -859,6 +859,35 @@ before packages are loaded."
           (format "\\(%s\\)\\|\\(%s\\)"
                   vc-ignore-dir-regexp tramp-file-name-regexp)))
 
+  ;; TRAMP locks a connection while it reads or writes, and unlocks it in an
+  ;; `unwind-protect' cleanup.  A quit can interrupt that cleanup too: Helm
+  ;; collects candidates in `while-no-input', so typing quickly on a remote
+  ;; path could leave the lock on for good, and every later access to the
+  ;; host failed with "Forbidden reentrant call of Tramp".  Make sure the
+  ;; call that took the lock always releases it.
+  (defun my/tramp-always-unlock (fn proc-or-vec &rest args)
+    "Call FN on PROC-OR-VEC and ARGS; never leave behind a lock it took."
+    (let* ((proc (if (processp proc-or-vec)
+                     proc-or-vec
+                   (tramp-get-connection-process proc-or-vec)))
+           (locked (tramp-get-connection-property proc "locked"))
+           (quit inhibit-quit)
+           (inhibit-quit t)
+           (done nil))
+      (unwind-protect
+          (prog1 (let ((inhibit-quit quit)) (apply fn proc-or-vec args))
+            (setq done t))
+        ;; LOCKED means an outer call holds it: that one will release it.
+        (unless locked
+          (tramp-flush-connection-property proc "locked"))
+        ;; Already leaving because of typed input: more input arriving now
+        ;; would otherwise turn into a stray C-g once we're out.
+        (when (and (not done) throw-on-input (eq quit-flag throw-on-input))
+          (setq quit-flag nil)))))
+  (with-eval-after-load 'tramp
+    (advice-add 'tramp-accept-process-output :around #'my/tramp-always-unlock)
+    (advice-add 'tramp-send-string :around #'my/tramp-always-unlock))
+
   ;; Let TRAMP reuse the ssh connections from ~/.ssh/config (ControlMaster)
   ;; instead of forcing its own ControlPath, which made every TRAMP access
   ;; open a fresh login and ask for 2FA again.
@@ -1029,6 +1058,8 @@ change the output."
   ;; non-blocking watcher (caleb/remote-pdf-revert.el): reload on change.
   (autoload 'remote-pdf-revert-maybe
     (expand-file-name "caleb/remote-pdf-revert" user-emacs-directory))
+  (autoload 'remote-pdf-revert-login
+    (expand-file-name "caleb/remote-pdf-revert" user-emacs-directory) nil t)
   (add-hook 'pdf-view-mode-hook #'remote-pdf-revert-maybe)
 
   ;; Centre pages shorter than the window (e.g. at fit-width) vertically.

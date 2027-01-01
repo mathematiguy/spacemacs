@@ -27,6 +27,11 @@
 ;; plus TRAMP can use up all of them on a compute node, so that checks there
 ;; are refused.
 ;;
+;; A host that wants a password can't be checked in the background unless
+;; ssh shares a login you've already made (ControlMaster in ~/.ssh/config).
+;; When a check is refused, a message says so once; M-x
+;; remote-pdf-revert-login then logs in again, asking for the password.
+;;
 ;; Turned on for remote ssh/scp/rsync files from `pdf-view-mode-hook'.
 ;; Toggle a buffer with M-x remote-pdf-revert-mode.
 
@@ -69,6 +74,9 @@ These are checked on the jump host.  Nil means always ask the node."
   "Checks in a row that couldn't reach the host.")
 (defvar-local remote-pdf-revert--next-check 0
   "`float-time' before which this buffer isn't checked again.")
+
+(defvar-local remote-pdf-revert--told nil
+  "Non-nil once the user was told that this buffer's checks are refused.")
 
 (defun remote-pdf-revert--ssh-ok (&rest args)
   "Run ssh with ARGS locally (e.g. -O check); non-nil if it exits 0."
@@ -147,7 +155,10 @@ anything fancier is never polled)."
            (route (and target
                        (remote-pdf-revert--route (car target) (cdr target)))))
       (cond
-       ((not target) (remote-pdf-revert-mode -1))
+       ;; Emacs hides the file name briefly during some file operations, and
+       ;; a check can land in the middle of one.  Skip it, but stay on:
+       ;; turning the mode off here would stop reloading for good.
+       ((not target))
        ((not route)
         ;; e.g. the cluster login lapsed: wait, without trying to log in
         (setq remote-pdf-revert--next-check
@@ -160,8 +171,12 @@ anything fancier is never polled)."
                  :buffer (generate-new-buffer " *remote-pdf-revert*")
                  :command (append '("ssh" "-T" "-o" "BatchMode=yes" "-o" "ConnectTimeout=10")
                                   route
-                                  (list (concat "stat -c %Y -- "
-                                                (remote-pdf-revert--shell-path (cdr target)))))
+                                  ;; A PDF ends in %%EOF; without it, it's
+                                  ;; still being written: fail this check.
+                                  (let ((path (remote-pdf-revert--shell-path (cdr target))))
+                                    (list (concat "stat -L -c %Y -- " path
+                                                  " && tail -c 1024 -- " path
+                                                  " | grep -aq %%EOF"))))
                  :noquery t
                  :connection-type 'pipe
                  :sentinel (lambda (proc _event)
@@ -177,7 +192,13 @@ anything fancier is never polled)."
       (with-current-buffer buf
         ;; 255 is ssh's own failure (host unreachable, auth refused): back off
         (if (/= (process-exit-status proc) 255)
-            (setq remote-pdf-revert--failures 0)
+            (setq remote-pdf-revert--failures 0
+                  remote-pdf-revert--told nil)
+          (when (and (not remote-pdf-revert--told)
+                     (string-match-p "Permission denied" out))
+            (setq remote-pdf-revert--told t)
+            (message "%s won't auto-reload: ssh needs a password.  M-x remote-pdf-revert-login"
+                     (buffer-name)))
           (setq remote-pdf-revert--failures (1+ remote-pdf-revert--failures)
                 remote-pdf-revert--next-check
                 (+ (float-time)
@@ -208,9 +229,11 @@ anything fancier is never polled)."
                              remote-pdf-revert--pending nil)
                        (message "Reloaded %s" (buffer-name)))
               (remote-file-error nil)   ; TRAMP busy after all: retry next check
-              (error (setq remote-pdf-revert--mtime mtime
-                           remote-pdf-revert--pending nil)
-                     (message "Couldn't reload %s: %s"
+              ;; e.g. a half-written PDF, or TRAMP interrupted: this version
+              ;; isn't loaded, so leave it pending and try again shortly
+              (error (setq remote-pdf-revert--next-check
+                           (+ (float-time) (* 3 remote-pdf-revert-interval)))
+                     (message "Couldn't reload %s, will retry: %s"
                               (buffer-name) (error-message-string err)))))))))))
 
 (defun remote-pdf-revert--tramp-busy-p (file)
@@ -219,21 +242,34 @@ anything fancier is never polled)."
                       (tramp-get-connection-process (tramp-dissect-file-name file)))))
     (tramp-get-connection-property proc "locked")))
 
+(defun remote-pdf-revert--any-p ()
+  (seq-some (lambda (b) (buffer-local-value 'remote-pdf-revert-mode b)) (buffer-list)))
+
+(defun remote-pdf-revert--schedule ()
+  "Start the next check, unless one is already waiting."
+  (unless (memq remote-pdf-revert--timer timer-list)
+    (setq remote-pdf-revert--timer
+          (run-with-timer remote-pdf-revert-interval nil #'remote-pdf-revert--tick))))
+
 (defun remote-pdf-revert--tick ()
-  "Check every visible remote PDF buffer; stop the timer if there are none."
-  (let (any)
-    (dolist (buf (buffer-list))
-      (when (buffer-local-value 'remote-pdf-revert-mode buf)
-        (setq any t)
-        (when (and (get-buffer-window buf t)
+  "Check every visible remote PDF buffer, then schedule the next check.
+Each check is a new one-off timer, scheduled even if this one is cut
+short.  A repeating timer that's interrupted once (a quit, say) is never
+run again by Emacs, which silently stopped every PDF from reloading."
+  (unwind-protect
+      (dolist (buf (buffer-list))
+        (when (and (buffer-local-value 'remote-pdf-revert-mode buf)
+                   (get-buffer-window buf t)
                    (>= (float-time)
                        (buffer-local-value 'remote-pdf-revert--next-check buf))
                    (not (process-live-p
                          (buffer-local-value 'remote-pdf-revert--proc buf))))
-          (remote-pdf-revert--check buf))))
-    (unless any
-      (cancel-timer remote-pdf-revert--timer)
-      (setq remote-pdf-revert--timer nil))))
+          (condition-case err
+              (remote-pdf-revert--check buf)
+            (error (message "remote-pdf-revert: checking %s: %s"
+                            (buffer-name buf) (error-message-string err))))))
+    (when (remote-pdf-revert--any-p)
+      (remote-pdf-revert--schedule))))
 
 ;;;###autoload
 (define-minor-mode remote-pdf-revert-mode
@@ -245,19 +281,40 @@ Checks run in the background only while the buffer is visible."
         (setq remote-pdf-revert--mtime (remote-pdf-revert--visited-mtime)
               remote-pdf-revert--pending nil
               remote-pdf-revert--failures 0
+              remote-pdf-revert--told nil
               remote-pdf-revert--next-check 0)
-        (unless (timerp remote-pdf-revert--timer)
-          (setq remote-pdf-revert--timer
-                (run-with-timer remote-pdf-revert-interval remote-pdf-revert-interval
-                                #'remote-pdf-revert--tick))))
+        (remote-pdf-revert--schedule))
+    (message "Auto-reload is off for %s" (buffer-name))
     (when (process-live-p remote-pdf-revert--proc)
       (delete-process remote-pdf-revert--proc))))
+
+;;;###autoload
+(defun remote-pdf-revert-login ()
+  "Log in to this PDF's host again, reload the PDF and restart its checks.
+TRAMP asks for the password if one is needed.  The checks can use that
+login only if ~/.ssh/config turns on ControlMaster for the host."
+  (interactive)
+  (unless (and buffer-file-name (remote-pdf-revert--target buffer-file-name))
+    (user-error "Not a remote PDF opened over ssh"))
+  (tramp-cleanup-connection (tramp-dissect-file-name buffer-file-name) t t)
+  (revert-buffer t t t)
+  (remote-pdf-revert-mode 1))
 
 ;;;###autoload
 (defun remote-pdf-revert-maybe ()
   "Turn on `remote-pdf-revert-mode' if this buffer visits an ssh file."
   (when (and buffer-file-name (remote-pdf-revert--target buffer-file-name))
     (remote-pdf-revert-mode 1)))
+
+;; When this file is loaded again, replace a timer from the old code (it
+;; may be the stuck repeating one) and carry on checking open PDFs.
+(when (timerp remote-pdf-revert--timer)
+  (cancel-timer remote-pdf-revert--timer)
+  (setq remote-pdf-revert--timer nil))
+;; Turning the mode on again also resets what each PDF is compared with.
+(dolist (buf (buffer-list))
+  (when (buffer-local-value 'remote-pdf-revert-mode buf)
+    (with-current-buffer buf (remote-pdf-revert-mode 1))))
 
 (provide 'remote-pdf-revert)
 ;;; remote-pdf-revert.el ends here
